@@ -157,7 +157,7 @@ class LiveUpdatePublisher(
     fun buildNotification(request: LiveUpdateRequest): Notification {
         val title = request.title.ifBlank { request.module.title }
         val builder = Notification.Builder(context, request.module.channelId)
-            .setSmallIcon(request.module.notifIconRes)
+            .setSmallIcon(request.smallIconRes ?: request.module.notifIconRes)
             .setContentTitle(title)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
@@ -251,6 +251,15 @@ class LiveUpdatePublisher(
                     }
                     val maxProgress = template.segments.sumOf { it.length }.coerceAtLeast(1)
                     progressStyle.setProgress(template.progress.coerceIn(0, maxProgress))
+                }
+                template.startIconBitmap?.let {
+                    progressStyle.setProgressStartIcon(android.graphics.drawable.Icon.createWithBitmap(it))
+                }
+                template.endIconBitmap?.let {
+                    progressStyle.setProgressEndIcon(android.graphics.drawable.Icon.createWithBitmap(it))
+                }
+                template.trackerIconRes?.let { resId ->
+                    progressStyle.setProgressTrackerIcon(android.graphics.drawable.Icon.createWithResource(context, resId))
                 }
                 builder.setStyle(progressStyle)
             }

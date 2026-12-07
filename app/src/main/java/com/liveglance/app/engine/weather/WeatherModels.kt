@@ -15,6 +15,7 @@ data class CurrentWeather(
     @SerialName("temperature_2m") val temperature2m: Double = 0.0,
     @SerialName("apparent_temperature") val apparentTemperature: Double = 0.0,
     @SerialName("weather_code") val weatherCode: Int = 0,
+    @SerialName("is_day") val isDay: Int = 1,
     @SerialName("wind_gusts_10m") val windGusts10m: Double = 0.0,
     val precipitation: Double = 0.0
 )

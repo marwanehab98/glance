@@ -57,24 +57,7 @@ class LiveMatchService : Service() {
                     val teams = db.sportsTeamDao().getAll()
                     if (!settings.isEnabled(FeatureModule.SPORTS) || teams.isEmpty()) break
 
-                    var anyActive = false
-                    val nowMs = System.currentTimeMillis()
-                    for ((key, leagueTeams) in teams.groupBy { it.sport to it.league }) {
-                        val board = EspnClient.fetchScoreboard(key.first, key.second) ?: continue
-                        for (team in leagueTeams) {
-                            val match = EspnClient.findTeamMatch(board, team.espnTeamId) ?: continue
-                            val minsUntil = (match.startEpochMs - nowMs) / 60_000L
-                            if (match.state == "in") {
-                                anyActive = true
-                                SportsScheduleWorker.publishMatchLiveUpdate(publisher, match)
-                            } else if (match.state == "pre" && minsUntil in 1..45) {
-                                anyActive = true
-                                SportsScheduleWorker.publishPreGameCountdown(publisher, match, minsUntil)
-                            } else if (match.state == "post") {
-                                SportsScheduleWorker.publishMatchLiveUpdate(publisher, match)
-                            }
-                        }
-                    }
+                    val anyActive = SportsScheduleWorker.pollTeamsAndPublish(publisher, teams)
 
                     if (anyActive) {
                         idlePolls = 0

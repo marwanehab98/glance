@@ -4,10 +4,10 @@ A Material 3 Expressive Android **Live Updates** app recreating Google Pixel's *
 
 ## Features (12 Opt-In Modules)
 
-- **Weather** — Smart event-driven rain/snow/heat/cold alerts via Open-Meteo.
+- **Weather** — Smart event-driven rain/snow/heat/cold alerts via Open-Meteo with dynamic condition-specific icons (sunny, clear night, partly cloudy, cloudy, fog, rain, snow, thunderstorm).
 - **Air Quality** — AQI threshold alerts with hysteresis via Open-Meteo Air Quality.
 - **Severe Weather Alerts** — Hybrid extreme weather alerts (Open-Meteo thresholds + Pixel Weather mirror + optional WeatherAPI.com key).
-- **Sports** — Live match tracking and scores via ESPN public JSON feeds.
+- **Sports** — Live `ProgressStyle` match cards with full-color transparent team crests, club-colored half segments, global ESPN team search, and automatic all-competitions tracking for soccer clubs.
 - **Finance** — Custom ticker % move alerts and market close summaries via Yahoo Finance.
 - **Travel** — Calendar flight auto-detection, manual flight tracker, and airline notification mirroring.
 - **Upcoming** — Calendar countdowns, in-progress `ProgressStyle` event bars, and reminder mirroring.
@@ -15,11 +15,11 @@ A Material 3 Expressive Android **Live Updates** app recreating Google Pixel's *
 - **Package Delivery** — English & Arabic courier tracking promoter.
 - **Bedtime** — Bedtime mirror, optional local schedule, and next alarm awareness.
 - **Connected Devices** — Bluetooth connect popup and persistent low-battery (≤20%) alert.
-- **Flashlight** — Live duration timer (`MetricStyle`) with lock-screen Turn Off & Dim/Bright actions (uses `CameraManager.TorchCallback` without `CAMERA` permission).
+- **Flashlight** — Live duration timer (`MetricStyle`) with lock-screen Turn Off, step `−`/`+` actions, and a lock-screen-accessible continuous brightness slider sheet with presets (uses `CameraManager.TorchCallback` without `CAMERA` permission).
 
 ## Design & Security
 
-- **Material 3 Expressive** dynamic wallpaper theming (`MaterialExpressiveTheme` + `MotionScheme.expressive()`), true edge-to-edge scrolling with matching top/bottom fadeout gradient scrims, and native edge-aware predictive back animations.
+- **Material 3 Expressive** dynamic wallpaper theming (`MaterialExpressiveTheme` + `MotionScheme.expressive()`), borderless pill search bars and filter chips, true edge-to-edge scrolling with matching top/bottom fadeout gradient scrims, and native edge-aware predictive back animations.
 - **Android Advanced Protection Mode compatible:** Zero `AccessibilityService`, zero `SYSTEM_ALERT_WINDOW`, zero `CAMERA`, zero `READ_SMS`, strict HTTPS-only (`usesCleartextTraffic="false"` + `network_security_config.xml`), and standalone operation even without Notification Access.
 - **No Defaults:** Every module toggle, watchlist, and app picker starts empty on fresh install.
 

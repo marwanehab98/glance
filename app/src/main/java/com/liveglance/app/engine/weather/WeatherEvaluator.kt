@@ -1,5 +1,7 @@
 package com.liveglance.app.engine.weather
 
+import androidx.annotation.DrawableRes
+import com.liveglance.app.R
 import kotlin.math.roundToInt
 
 sealed class SmartWeatherDecision {
@@ -8,13 +10,15 @@ sealed class SmartWeatherDecision {
         val startsInMinutes: Int,
         val durationMinutes: Int,
         val currentTemp: Int,
-        val unit: String
+        val unit: String,
+        val weatherCode: Int = 61
     ) : SmartWeatherDecision()
     data class RainActive(
         val endsInMinutes: Int,
         val progressPercent: Int,
         val currentTemp: Int,
-        val unit: String
+        val unit: String,
+        val weatherCode: Int = 61
     ) : SmartWeatherDecision()
     data class DailyBrief(
         val headline: String,
@@ -23,7 +27,9 @@ sealed class SmartWeatherDecision {
         val feelsOrLow: Int,
         val precipProb: Int,
         val unit: String,
-        val dateKey: String
+        val dateKey: String,
+        val weatherCode: Int = 0,
+        val isDay: Boolean = true
     ) : SmartWeatherDecision()
 }
 
@@ -41,6 +47,44 @@ data class SevereWeatherDecision(
     val description: String,
     val dedupKey: String
 )
+
+object WeatherIconMapper {
+    /**
+     * Maps Open-Meteo WMO weather interpretation codes + day/night flag to a crisp monochrome Live Update icon.
+     */
+    @DrawableRes
+    fun iconFor(weatherCode: Int, isDay: Boolean = true): Int = when (weatherCode) {
+        0 -> if (isDay) R.drawable.ic_notif_weather_sunny else R.drawable.ic_notif_weather_night
+        1, 2 -> if (isDay) R.drawable.ic_notif_weather_partly_cloudy else R.drawable.ic_notif_weather_night
+        3 -> R.drawable.ic_notif_weather
+        45, 48 -> R.drawable.ic_notif_weather_fog
+        51, 53, 55, 56, 57, 61, 63, 65, 66, 67, 80, 81, 82 -> R.drawable.ic_notif_weather_rain
+        71, 73, 75, 77, 85, 86 -> R.drawable.ic_notif_weather_snow
+        95, 96, 99 -> R.drawable.ic_notif_weather_storm
+        else -> R.drawable.ic_notif_weather
+    }
+
+    @DrawableRes
+    fun iconForPrecipitation(weatherCode: Int): Int = when (weatherCode) {
+        95, 96, 99 -> R.drawable.ic_notif_weather_storm
+        71, 73, 75, 77, 85, 86 -> R.drawable.ic_notif_weather_snow
+        else -> R.drawable.ic_notif_weather_rain
+    }
+
+    @DrawableRes
+    fun iconForSevereAlert(title: String, weatherCode: Int): Int {
+        val lower = title.lowercase()
+        return when {
+            lower.contains("thunder") || lower.contains("lightning") || weatherCode in setOf(95, 96, 99) ->
+                R.drawable.ic_notif_weather_storm
+            lower.contains("snow") || lower.contains("blizzard") || lower.contains("freeze") || weatherCode in setOf(71, 73, 75, 77, 85, 86) ->
+                R.drawable.ic_notif_weather_snow
+            lower.contains("rain") || lower.contains("flood") ->
+                R.drawable.ic_notif_weather_rain
+            else -> R.drawable.ic_notif_alert
+        }
+    }
+}
 
 object WeatherEvaluator {
     private const val AQI_HYSTERESIS = 15
@@ -74,7 +118,8 @@ object WeatherEvaluator {
                     endsInMinutes = endsInMin,
                     progressPercent = progress,
                     currentTemp = curTemp,
-                    unit = unit
+                    unit = unit,
+                    weatherCode = current.weatherCode
                 )
             } else {
                 val nextWetIdx = precipSlots.take(4).indexOfFirst { it >= wetThresholdMm }
@@ -85,7 +130,8 @@ object WeatherEvaluator {
                         startsInMinutes = startsIn,
                         durationMinutes = durationSlots * 15,
                         currentTemp = curTemp,
-                        unit = unit
+                        unit = unit,
+                        weatherCode = current.weatherCode
                     )
                 }
             }
@@ -102,13 +148,16 @@ object WeatherEvaluator {
                 feelsOrLow = feelsTemp,
                 precipProb = prob,
                 unit = unit,
-                dateKey = "morning_$dateKey"
+                dateKey = "morning_$dateKey",
+                weatherCode = current.weatherCode,
+                isDay = current.isDay == 1
             )
         }
         if (localHour in 20..22 && daily != null && daily.tempMax.size >= 2 && daily.tempMin.size >= 2) {
             val tomHigh = formatTemp(daily.tempMax[1], useFahrenheit)
             val tomLow = formatTemp(daily.tempMin[1], useFahrenheit)
             val tomProb = daily.precipProbMax.getOrNull(1) ?: 0
+            val tomCode = daily.weatherCode.getOrNull(1) ?: current.weatherCode
             return SmartWeatherDecision.DailyBrief(
                 headline = "Tomorrow's forecast",
                 isEveningTomorrow = true,
@@ -116,7 +165,9 @@ object WeatherEvaluator {
                 feelsOrLow = tomLow,
                 precipProb = tomProb,
                 unit = unit,
-                dateKey = "evening_$dateKey"
+                dateKey = "evening_$dateKey",
+                weatherCode = tomCode,
+                isDay = true
             )
         }
 

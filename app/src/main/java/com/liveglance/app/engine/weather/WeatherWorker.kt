@@ -127,6 +127,7 @@ class WeatherWorker(
                         title = "Rain starting in ${decision.startsInMinutes} min",
                         shortChipText = "${decision.startsInMinutes}m",
                         whenEpochMs = targetMs,
+                        smallIconRes = WeatherIconMapper.iconForPrecipitation(decision.weatherCode),
                         template = LiveUpdateTemplate.Metric(
                             metrics = listOf(
                                 LiveMetricItem("Starts", LiveMetricValue.CountdownVal(targetMs)),
@@ -145,6 +146,7 @@ class WeatherWorker(
                         dedupKey = "rain_active_${dateKey}_${nowHour}",
                         title = "Rain ending in ~${decision.endsInMinutes} min",
                         shortChipText = "${decision.currentTemp}${decision.unit}",
+                        smallIconRes = WeatherIconMapper.iconForPrecipitation(decision.weatherCode),
                         template = LiveUpdateTemplate.Progress(
                             body = "Currently ${decision.currentTemp}${decision.unit} · Rain expected to clear in ${decision.endsInMinutes} min",
                             progress = decision.progressPercent,
@@ -176,6 +178,7 @@ class WeatherWorker(
                         dedupKey = decision.dateKey,
                         title = decision.headline,
                         shortChipText = "${decision.currentOrHigh}${decision.unit}",
+                        smallIconRes = WeatherIconMapper.iconFor(decision.weatherCode, decision.isDay),
                         template = LiveUpdateTemplate.Metric(metrics = metrics, criticalIndex = 0),
                         dismissCooldownMs = 8 * 60 * 60 * 1000L
                     )
@@ -192,12 +195,14 @@ class WeatherWorker(
     ) {
         val alert = WeatherEvaluator.evaluateSevereWeather(forecast, officialAlerts, useFahrenheit)
         if (alert != null) {
+            val code = forecast.current?.weatherCode ?: 0
             publisher.publish(
                 LiveUpdateRequest(
                     module = FeatureModule.SEVERE_ALERTS,
                     dedupKey = alert.dedupKey,
                     title = alert.title,
                     shortChipText = alert.chipLabel,
+                    smallIconRes = WeatherIconMapper.iconForSevereAlert(alert.title, code),
                     template = LiveUpdateTemplate.BigText(
                         summary = alert.description.take(90),
                         expandedText = alert.description
@@ -256,7 +261,7 @@ class WeatherWorker(
             lon: Double
         ): OpenMeteoForecastResponse? = runCatching {
             val url = "$baseUrl/v1/forecast?latitude=$lat&longitude=$lon" +
-                "&current=temperature_2m,apparent_temperature,weather_code,wind_gusts_10m,precipitation" +
+                "&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_gusts_10m,precipitation" +
                 "&minutely_15=precipitation" +
                 "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code" +
                 "&timezone=auto&forecast_days=2"

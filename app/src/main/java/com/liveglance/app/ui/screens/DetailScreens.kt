@@ -33,7 +33,6 @@ import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FilterChip
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -68,13 +67,16 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.semantics.Role
 import com.liveglance.app.ui.components.EdgeToEdgeBottomScrim
 import com.liveglance.app.ui.components.EdgeToEdgeTopScrim
+import com.liveglance.app.ui.components.ExpressiveFilterChip
 import com.liveglance.app.ui.components.ExpressiveGroupedRow
+import com.liveglance.app.ui.components.ExpressiveSearchBar
 import com.liveglance.app.ui.components.ExpressiveSectionLabel
 import com.liveglance.app.ui.components.ExpressiveSwitch
 import com.liveglance.app.ui.components.GroupPosition
 import com.liveglance.app.ui.components.groupPositionFor
 import com.liveglance.app.ui.theme.glanceCardBackground
 import com.liveglance.app.ui.theme.glancePageBackground
+import kotlinx.coroutines.delay
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -155,15 +157,34 @@ fun PredictiveBackDetailScaffold(
 @Composable
 fun SportsConfigScreen(
     followedTeams: List<SportsTeamEntity>,
+    teamSearchResults: List<com.liveglance.app.engine.sports.TeamSearchResult>,
     leagueTeams: List<EspnTeam>,
     isSearching: Boolean,
+    onSearchTeams: (String) -> Unit,
+    onClearSearch: () -> Unit,
+    onAddSearchTeam: (com.liveglance.app.engine.sports.TeamSearchResult) -> Unit,
     onSelectLeague: (LeagueOption) -> Unit,
     onAddTeam: (LeagueOption, EspnTeam) -> Unit,
     onRemoveTeam: (String) -> Unit,
     onBack: () -> Unit
 ) {
+    var globalQuery by remember { mutableStateOf("") }
+    var hasSearched by remember { mutableStateOf(false) }
     var selectedLeague by remember { mutableStateOf<LeagueOption?>(null) }
     var filterQuery by remember { mutableStateOf("") }
+
+    LaunchedEffect(globalQuery) {
+        val trimmed = globalQuery.trim()
+        if (trimmed.length < 2) {
+            hasSearched = false
+            onClearSearch()
+            return@LaunchedEffect
+        }
+        delay(420)
+        selectedLeague = null
+        hasSearched = true
+        onSearchTeams(trimmed)
+    }
 
     PredictiveBackDetailScaffold(title = "Sports teams", onBack = onBack) { contentPadding ->
         LazyColumn(
@@ -177,7 +198,7 @@ fun SportsConfigScreen(
                     ExpressiveGroupedRow(
                         position = GroupPosition.SINGLE,
                         title = "No teams selected",
-                        subtitle = "Pick a league below to search & follow your teams.",
+                        subtitle = "Search any team below — soccer teams automatically follow all competitions.",
                         icon = Icons.Rounded.SportsSoccer,
                         useTertiaryBadge = true
                     )
@@ -185,10 +206,15 @@ fun SportsConfigScreen(
             } else {
                 items(followedTeams.size, key = { followedTeams[it].id }) { idx ->
                     val team = followedTeams[idx]
+                    val scopeLabel = if (team.league == EspnClient.ALL_COMPETITIONS_LEAGUE) {
+                        "All competitions"
+                    } else {
+                        team.league.uppercase()
+                    }
                     ExpressiveGroupedRow(
                         position = groupPositionFor(idx, followedTeams.size),
                         title = team.displayName,
-                        subtitle = "${team.league.uppercase()} · ${team.abbreviation}",
+                        subtitle = "$scopeLabel · ${team.abbreviation}",
                         icon = Icons.Rounded.SportsSoccer,
                         trailing = {
                             IconButton(onClick = { onRemoveTeam(team.id) }) {
@@ -199,7 +225,64 @@ fun SportsConfigScreen(
                 }
             }
 
-            item { ExpressiveSectionLabel("Browse ESPN leagues") }
+            item { ExpressiveSectionLabel("Add teams") }
+            item {
+                ExpressiveSearchBar(
+                    query = globalQuery,
+                    onQueryChange = { globalQuery = it },
+                    placeholder = "Search any team…",
+                    isLoading = isSearching && selectedLeague == null,
+                    onSubmit = {
+                        val trimmed = globalQuery.trim()
+                        if (trimmed.length >= 2) {
+                            selectedLeague = null
+                            hasSearched = true
+                            onSearchTeams(trimmed)
+                        }
+                    },
+                    onClear = {
+                        hasSearched = false
+                        onClearSearch()
+                    },
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
+            }
+
+            if (selectedLeague == null && hasSearched && !isSearching && teamSearchResults.isEmpty()) {
+                item {
+                    ExpressiveGroupedRow(
+                        position = GroupPosition.SINGLE,
+                        title = "No teams found",
+                        subtitle = "Try another team name or browse a league below.",
+                        icon = Icons.Rounded.Search,
+                        useTertiaryBadge = true
+                    )
+                }
+            } else if (teamSearchResults.isNotEmpty() && selectedLeague == null) {
+                items(
+                    teamSearchResults.size,
+                    key = { "search_${teamSearchResults[it].sport}_${teamSearchResults[it].espnTeamId}" }
+                ) { idx ->
+                    val item = teamSearchResults[idx]
+                    val alreadyAdded = followedTeams.any {
+                        it.sport.equals(item.sport, ignoreCase = true) && it.espnTeamId == item.espnTeamId
+                    }
+                    ExpressiveGroupedRow(
+                        position = groupPositionFor(idx, teamSearchResults.size),
+                        title = item.displayName,
+                        subtitle = "${item.leagueLabel} · ${item.abbreviation}",
+                        icon = Icons.Rounded.SportsSoccer,
+                        useTertiaryBadge = idx % 2 == 1,
+                        badgeText = if (alreadyAdded) "Added" else null,
+                        onClick = { if (!alreadyAdded) onAddSearchTeam(item) },
+                        trailing = if (!alreadyAdded) {
+                            { Icon(Icons.Rounded.Add, contentDescription = "Add") }
+                        } else null
+                    )
+                }
+            }
+
+            item { ExpressiveSectionLabel("Browse by league") }
             item {
                 Row(
                     modifier = Modifier
@@ -209,13 +292,20 @@ fun SportsConfigScreen(
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
                 ) {
                     EspnClient.supportedLeagues.forEach { league ->
-                        FilterChip(
-                            selected = selectedLeague == league,
+                        val isSelected = selectedLeague == league
+                        ExpressiveFilterChip(
+                            label = league.label,
+                            selected = isSelected,
                             onClick = {
-                                selectedLeague = league
-                                onSelectLeague(league)
-                            },
-                            label = { Text(league.label) }
+                                if (isSelected) {
+                                    selectedLeague = null
+                                    filterQuery = ""
+                                } else {
+                                    selectedLeague = league
+                                    filterQuery = ""
+                                    onSelectLeague(league)
+                                }
+                            }
                         )
                     }
                 }
@@ -223,16 +313,12 @@ fun SportsConfigScreen(
 
             if (selectedLeague != null) {
                 item {
-                    OutlinedTextField(
-                        value = filterQuery,
-                        onValueChange = { filterQuery = it },
-                        placeholder = { Text("Filter teams in ${selectedLeague?.label}") },
-                        leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .padding(bottom = 10.dp)
+                    ExpressiveSearchBar(
+                        query = filterQuery,
+                        onQueryChange = { filterQuery = it },
+                        placeholder = "Filter ${selectedLeague?.label}…",
+                        isLoading = isSearching,
+                        modifier = Modifier.padding(bottom = 8.dp)
                     )
                 }
 
@@ -249,11 +335,18 @@ fun SportsConfigScreen(
                     items(filtered.size, key = { "espn_${filtered[it].id}" }) { idx ->
                         val team = filtered[idx]
                         val league = selectedLeague!!
-                        val alreadyAdded = followedTeams.any { it.espnTeamId == team.id && it.league == league.league }
+                        val alreadyAdded = followedTeams.any {
+                            it.sport.equals(league.sport, ignoreCase = true) && it.espnTeamId == team.id
+                        }
+                        val sub = if (league.sport == "soccer") {
+                            "All competitions · ${team.abbreviation}"
+                        } else {
+                            team.abbreviation
+                        }
                         ExpressiveGroupedRow(
                             position = groupPositionFor(idx, filtered.size),
                             title = team.displayName,
-                            subtitle = team.abbreviation,
+                            subtitle = sub,
                             icon = Icons.Rounded.SportsSoccer,
                             useTertiaryBadge = idx % 2 == 1,
                             badgeText = if (alreadyAdded) "Added" else null,
@@ -275,11 +368,25 @@ fun FinanceConfigScreen(
     searchResults: List<YahooSearchQuote>,
     isSearching: Boolean,
     onSearch: (String) -> Unit,
+    onClearSearch: () -> Unit,
     onAddTicker: (String, String) -> Unit,
     onRemoveTicker: (String) -> Unit,
     onBack: () -> Unit
 ) {
     var query by remember { mutableStateOf("") }
+    var hasSearched by remember { mutableStateOf(false) }
+
+    LaunchedEffect(query) {
+        val trimmed = query.trim()
+        if (trimmed.isEmpty()) {
+            hasSearched = false
+            onClearSearch()
+            return@LaunchedEffect
+        }
+        delay(420)
+        hasSearched = true
+        onSearch(trimmed)
+    }
 
     PredictiveBackDetailScaffold(title = "Finance watchlist", onBack = onBack) { contentPadding ->
         LazyColumn(
@@ -288,28 +395,35 @@ fun FinanceConfigScreen(
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             item {
-                Row(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    OutlinedTextField(
-                        value = query,
-                        onValueChange = { query = it },
-                        placeholder = { Text("Search symbol (e.g. AAPL, BTC-USD)") },
-                        singleLine = true,
-                        shape = RoundedCornerShape(18.dp),
-                        modifier = Modifier.weight(1f)
-                    )
-                    Spacer(Modifier.width(8.dp))
-                    Button(onClick = { onSearch(query) }) { Text("Find") }
-                }
+                ExpressiveSearchBar(
+                    query = query,
+                    onQueryChange = { query = it },
+                    placeholder = "Search symbol or company…",
+                    isLoading = isSearching,
+                    onSubmit = {
+                        val trimmed = query.trim()
+                        if (trimmed.isNotEmpty()) {
+                            hasSearched = true
+                            onSearch(trimmed)
+                        }
+                    },
+                    onClear = {
+                        hasSearched = false
+                        onClearSearch()
+                    },
+                    modifier = Modifier.padding(bottom = 8.dp)
+                )
             }
 
-            if (isSearching) {
+            if (hasSearched && !isSearching && searchResults.isEmpty()) {
                 item {
-                    Box(Modifier.fillMaxWidth().padding(16.dp), contentAlignment = Alignment.Center) {
-                        CircularProgressIndicator()
-                    }
+                    ExpressiveGroupedRow(
+                        position = GroupPosition.SINGLE,
+                        title = "No tickers found",
+                        subtitle = "Try a stock symbol, ETF, or crypto pair (e.g. AAPL, BTC-USD).",
+                        icon = Icons.Rounded.Search,
+                        useTertiaryBadge = true
+                    )
                 }
             } else if (searchResults.isNotEmpty()) {
                 item { ExpressiveSectionLabel("Search results") }
@@ -392,14 +506,11 @@ fun WatchedAppsScreen(
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
             item {
-                OutlinedTextField(
-                    value = search,
-                    onValueChange = { search = it },
-                    placeholder = { Text("Filter installed apps…") },
-                    leadingIcon = { Icon(Icons.Rounded.Search, contentDescription = null) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(18.dp),
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp)
+                ExpressiveSearchBar(
+                    query = search,
+                    onQueryChange = { search = it },
+                    placeholder = "Filter installed apps…",
+                    modifier = Modifier.padding(bottom = 8.dp)
                 )
             }
             item { ExpressiveSectionLabel("${watchedPkgs.size} app(s) watched") }
@@ -599,7 +710,8 @@ fun TestParserScreen(
             item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("FOOD", "PACKAGE", "AIRLINE").forEach { m ->
-                        FilterChip(
+                        ExpressiveFilterChip(
+                            label = m,
                             selected = mode == m,
                             onClick = {
                                 mode = m
@@ -617,8 +729,7 @@ fun TestParserScreen(
                                         sampleBody = "Now boarding at Gate B12 Terminal 3."
                                     }
                                 }
-                            },
-                            label = { Text(m) }
+                            }
                         )
                     }
                 }

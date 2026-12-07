@@ -4,14 +4,16 @@ import android.content.Context
 import android.content.Intent
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.liveglance.app.R
 import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.PreferencesStore
-import com.liveglance.app.core.liveupdate.LiveMetricItem
-import com.liveglance.app.core.liveupdate.LiveMetricValue
+import com.liveglance.app.core.data.SportsTeamEntity
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
+import com.liveglance.app.core.liveupdate.ProgressPointSpec
+import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -30,31 +32,7 @@ class SportsScheduleWorker(
 
         val baseUrl = inputData.getString(KEY_ESPN_BASE_URL) ?: EspnClient.DEFAULT_BASE_URL
         val publisher = LiveUpdatePublisher(applicationContext, db)
-        val nowMs = System.currentTimeMillis()
-        var hasLiveOrImminent = false
-
-        val byLeague = teams.groupBy { it.sport to it.league }
-        for ((key, leagueTeams) in byLeague) {
-            val board = EspnClient.fetchScoreboard(key.first, key.second, baseUrl = baseUrl) ?: continue
-            for (team in leagueTeams) {
-                val match = EspnClient.findTeamMatch(board, team.espnTeamId) ?: continue
-                val minsUntil = (match.startEpochMs - nowMs) / 60_000L
-
-                when {
-                    match.state == "in" -> {
-                        hasLiveOrImminent = true
-                        publishMatchLiveUpdate(publisher, match)
-                    }
-                    match.state == "pre" && minsUntil in 1..45 -> {
-                        hasLiveOrImminent = true
-                        publishPreGameCountdown(publisher, match, minsUntil)
-                    }
-                    match.state == "post" && (nowMs - match.startEpochMs) in 0..(4 * 60 * 60_000L) -> {
-                        publishMatchLiveUpdate(publisher, match)
-                    }
-                }
-            }
-        }
+        val hasLiveOrImminent = pollTeamsAndPublish(publisher, teams, baseUrl)
 
         if (hasLiveOrImminent && inputData.getBoolean(KEY_START_LIVE_SERVICE, true)) {
             runCatching {
@@ -71,26 +49,96 @@ class SportsScheduleWorker(
         const val KEY_ESPN_BASE_URL = "espn_base_url"
         const val KEY_START_LIVE_SERVICE = "start_live_service"
 
+        /**
+         * Polls ESPN scoreboards (using soccer/all/scoreboard + soccer/all/teams/{id} for all-competitions
+         * soccer coverage) and publishes promoted ProgressStyle Live Updates with team crests.
+         */
+        suspend fun pollTeamsAndPublish(
+            publisher: LiveUpdatePublisher,
+            teams: List<SportsTeamEntity>,
+            baseUrl: String = EspnClient.DEFAULT_BASE_URL
+        ): Boolean {
+            val nowMs = System.currentTimeMillis()
+            var hasLiveOrImminent = false
+            val seenEventIds = mutableSetOf<String>()
+
+            // Deduplicate followed teams by (sport, espnTeamId) and group soccer under "all"
+            val uniqueTeams = teams.distinctBy { "${it.sport.lowercase()}:${it.espnTeamId}" }
+            val byGroup = uniqueTeams.groupBy { team ->
+                val sport = team.sport.lowercase()
+                sport to EspnClient.normalizedLeagueForStorage(sport, team.league)
+            }
+
+            for ((key, groupTeams) in byGroup) {
+                val (sport, league) = key
+                val board = EspnClient.fetchScoreboard(sport, league, baseUrl = baseUrl)
+                for (team in groupTeams) {
+                    val match = board?.let { EspnClient.findTeamMatch(it, team.espnTeamId) }
+                        ?: if (sport == "soccer") {
+                            EspnClient.fetchSoccerTeamNextMatch(team.espnTeamId, baseUrl = baseUrl)
+                        } else {
+                            null
+                        }
+                        ?: continue
+
+                    if (!seenEventIds.add(match.eventId)) continue
+                    val minsUntil = (match.startEpochMs - nowMs) / 60_000L
+
+                    when {
+                        match.state == "in" -> {
+                            hasLiveOrImminent = true
+                            publishMatchLiveUpdate(publisher, match)
+                        }
+                        match.state == "pre" && minsUntil in 1..45 -> {
+                            hasLiveOrImminent = true
+                            publishPreGameCountdown(publisher, match, minsUntil)
+                        }
+                        match.state == "post" && (nowMs - match.startEpochMs) in 0..(4 * 60 * 60_000L) -> {
+                            publishMatchLiveUpdate(publisher, match)
+                        }
+                    }
+                }
+            }
+            return hasLiveOrImminent
+        }
+
         suspend fun publishPreGameCountdown(
             publisher: LiveUpdatePublisher,
             match: MatchSnapshot,
             minsUntil: Long
         ) {
+            val homeColor = SportsBadgeRenderer.readableSegmentColor(match.homeColorHex, 0xFF2979FF.toInt())
+            val awayColor = SportsBadgeRenderer.readableSegmentColor(match.awayColorHex, 0xFFEF5350.toInt())
+            val homeCrest = runCatching {
+                SportsBadgeRenderer.renderTeamCrest(match.homeLogoUrl, match.homeAbbr, match.homeColorHex, homeColor)
+            }.getOrNull()
+            val awayCrest = runCatching {
+                SportsBadgeRenderer.renderTeamCrest(match.awayLogoUrl, match.awayAbbr, match.awayColorHex, awayColor)
+            }.getOrNull()
+            val dualBadge = runCatching { SportsBadgeRenderer.renderMatchBadge(match) }.getOrNull()
+            val sub = match.competitionName.takeIf { it.isNotBlank() }?.take(24) ?: "Kickoff"
+
             publisher.publish(
                 LiveUpdateRequest(
                     module = FeatureModule.SPORTS,
                     notificationId = FeatureModule.SPORTS.baseNotificationId + (match.eventId.hashCode() and 0x1F),
                     dedupKey = "sport_pre_${match.eventId}",
                     title = "${match.homeName} vs ${match.awayName}",
-                    subText = "Kickoff soon",
+                    subText = sub,
                     shortChipText = "${minsUntil}m",
                     whenEpochMs = match.startEpochMs,
-                    template = LiveUpdateTemplate.Metric(
-                        metrics = listOf(
-                            LiveMetricItem("Starts", LiveMetricValue.CountdownVal(match.startEpochMs)),
-                            LiveMetricItem("Match", LiveMetricValue.TextVal("${match.homeAbbr}-${match.awayAbbr}"))
+                    largeIcon = dualBadge,
+                    template = LiveUpdateTemplate.Progress(
+                        body = "Starts in $minsUntil min · ${match.homeAbbr} vs ${match.awayAbbr}",
+                        progress = 0,
+                        segments = listOf(
+                            ProgressSegmentSpec(50, homeColor),
+                            ProgressSegmentSpec(50, awayColor)
                         ),
-                        criticalIndex = 0
+                        points = listOf(ProgressPointSpec(50, 0xFFFFFFFF.toInt())),
+                        startIconBitmap = homeCrest,
+                        endIconBitmap = awayCrest,
+                        trackerIconRes = R.drawable.ic_notif_sports
                     )
                 )
             )
@@ -107,22 +155,44 @@ class SportsScheduleWorker(
             } else {
                 "$scoreStr FT".take(7)
             }
+            val homeColor = SportsBadgeRenderer.readableSegmentColor(match.homeColorHex, 0xFF2979FF.toInt())
+            val awayColor = SportsBadgeRenderer.readableSegmentColor(match.awayColorHex, 0xFFEF5350.toInt())
+            val homeCrest = runCatching {
+                SportsBadgeRenderer.renderTeamCrest(match.homeLogoUrl, match.homeAbbr, match.homeColorHex, homeColor)
+            }.getOrNull()
+            val awayCrest = runCatching {
+                SportsBadgeRenderer.renderTeamCrest(match.awayLogoUrl, match.awayAbbr, match.awayColorHex, awayColor)
+            }.getOrNull()
+            val dualBadge = runCatching { SportsBadgeRenderer.renderMatchBadge(match) }.getOrNull()
+            val matchProgress = SportsBadgeRenderer.estimateMatchProgress(match.state, match.shortDetail)
+            val statusLine = if (match.state == "in") {
+                "${match.shortDetail.ifBlank { "Live" }} · ${match.homeAbbr} ${match.homeScore}–${match.awayScore} ${match.awayAbbr}"
+            } else {
+                "Full Time · ${match.homeAbbr} ${match.homeScore}–${match.awayScore} ${match.awayAbbr}"
+            }
+            val sub = match.competitionName.takeIf { it.isNotBlank() }?.take(24)
+                ?: if (match.state == "in") "Live" else "Final"
 
             publisher.publish(
                 LiveUpdateRequest(
                     module = FeatureModule.SPORTS,
                     notificationId = FeatureModule.SPORTS.baseNotificationId + (match.eventId.hashCode() and 0x1F),
                     dedupKey = "sport_${match.eventId}_${match.state}",
-                    title = "${match.homeName} vs ${match.awayName}",
-                    subText = if (match.state == "in") "Live" else "Final",
+                    title = "${match.homeName} ${match.homeScore} – ${match.awayScore} ${match.awayName}",
+                    subText = sub,
                     shortChipText = chip,
-                    template = LiveUpdateTemplate.Metric(
-                        metrics = listOf(
-                            LiveMetricItem(match.homeAbbr.take(10), LiveMetricValue.TextVal(match.homeScore)),
-                            LiveMetricItem("Time", LiveMetricValue.TextVal(match.shortDetail.ifBlank { "LIVE" }.take(8))),
-                            LiveMetricItem(match.awayAbbr.take(10), LiveMetricValue.TextVal(match.awayScore))
+                    largeIcon = dualBadge,
+                    template = LiveUpdateTemplate.Progress(
+                        body = statusLine,
+                        progress = matchProgress,
+                        segments = listOf(
+                            ProgressSegmentSpec(50, homeColor),
+                            ProgressSegmentSpec(50, awayColor)
                         ),
-                        criticalIndex = 0
+                        points = listOf(ProgressPointSpec(50, 0xFFFFFFFF.toInt())),
+                        startIconBitmap = homeCrest,
+                        endIconBitmap = awayCrest,
+                        trackerIconRes = R.drawable.ic_notif_sports
                     )
                 ),
                 bypassDismissCheck = match.state == "in"

@@ -158,4 +158,63 @@ class NetworkClientsMockTest {
         assertEquals(1, results.size)
         assertTrue(results.first().symbol == "NVDA")
     }
+
+    @Test
+    fun parsesEspnGlobalSearchAndAllCompetitionsTeamNextEvent() {
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "items": [
+                    {"id": "359", "displayName": "Arsenal", "abbreviation": "ARS", "sport": "soccer", "league": "eng.1", "logos": [{"href": "https://a.espncdn.com/i/teamlogos/soccer/500/359.png"}]},
+                    {"id": "13", "displayName": "Los Angeles Lakers", "abbreviation": "LAL", "sport": "basketball", "league": "nba"}
+                  ]
+                }
+                """.trimIndent()
+            )
+        )
+        server.enqueue(
+            MockResponse().setBody(
+                """
+                {
+                  "team": {
+                    "id": "359",
+                    "displayName": "Arsenal",
+                    "nextEvent": [
+                      {
+                        "id": "401915367",
+                        "date": "2026-12-09T20:00Z",
+                        "league": {"name": "UEFA Champions League", "slug": "uefa.champions"},
+                        "competitions": [
+                          {
+                            "competitors": [
+                              {"id": "359", "homeAway": "home", "score": {"displayValue": "2"}, "team": {"id": "359", "shortDisplayName": "Arsenal", "abbreviation": "ARS", "logos": [{"href": "https://a.espncdn.com/i/teamlogos/soccer/500/359.png"}]}},
+                              {"id": "86", "homeAway": "away", "score": {"displayValue": "0"}, "team": {"id": "86", "shortDisplayName": "Real Madrid", "abbreviation": "RMA", "logos": [{"href": "https://a.espncdn.com/i/teamlogos/soccer/500/86.png"}]}}
+                            ],
+                            "status": {"displayClock": "70'", "type": {"state": "in", "shortDetail": "70'"}}
+                          }
+                        ]
+                      }
+                    ]
+                  }
+                }
+                """.trimIndent()
+            )
+        )
+
+        val base = server.url("").toString().trimEnd('/')
+        val search = EspnClient.searchTeamsGlobal("Arsenal", searchBaseUrl = base)
+        assertEquals(2, search.size)
+        assertEquals("all", search[0].league) // Soccer normalized to all competitions!
+        assertEquals("nba", search[1].league)
+
+        val nextMatch = EspnClient.fetchSoccerTeamNextMatch("359", baseUrl = base)
+        assertNotNull(nextMatch)
+        assertEquals("UEFA Champions League", nextMatch!!.competitionName)
+        assertEquals("ARS", nextMatch.homeAbbr)
+        assertEquals("RMA", nextMatch.awayAbbr)
+        assertEquals("2", nextMatch.homeScore)
+        assertEquals("0", nextMatch.awayScore)
+        assertEquals("https://a.espncdn.com/i/teamlogos/soccer/500/359.png", nextMatch.homeLogoUrl)
+    }
 }

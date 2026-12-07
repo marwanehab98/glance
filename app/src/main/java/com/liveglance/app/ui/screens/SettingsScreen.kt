@@ -32,6 +32,7 @@ import androidx.compose.material.icons.rounded.LocationOn
 import androidx.compose.material.icons.rounded.Notifications
 import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material.icons.rounded.Shield
+import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material.icons.rounded.Thermostat
 import androidx.compose.material.icons.rounded.Timer
 import androidx.compose.material3.AlertDialog
@@ -403,6 +404,18 @@ fun SettingsScreen(
                 icon = Icons.Rounded.AutoAwesome,
                 useTertiaryBadge = true,
                 onClick = { onSendTest("PROGRESS") },
+                trailing = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) }
+            )
+        }
+
+        item {
+            ExpressiveGroupedRow(
+                position = GroupPosition.MIDDLE,
+                title = "Test Sports match Live Update",
+                subtitle = "Posts live score card with dual ESPN team crest badge",
+                icon = Icons.Rounded.SportsSoccer,
+                useTertiaryBadge = true,
+                onClick = { onSendTest("SPORTS") },
                 trailing = { Icon(Icons.Rounded.ChevronRight, contentDescription = null) }
             )
         }

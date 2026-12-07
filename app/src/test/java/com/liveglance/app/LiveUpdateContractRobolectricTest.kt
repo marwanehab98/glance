@@ -21,6 +21,7 @@ import com.liveglance.app.core.liveupdate.LiveUpdateActionReceiver
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
+import com.liveglance.app.core.liveupdate.ProgressPointSpec
 import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
 import com.liveglance.app.engine.finance.FinanceWorker
 import com.liveglance.app.engine.weather.WeatherWorker
@@ -263,5 +264,74 @@ class LiveUpdateContractRobolectricTest {
         } finally {
             server.shutdown()
         }
+    }
+
+    @Test
+    fun smallIconResOverrideAndSportsProgressCrestIconsWork() {
+        val publisher = LiveUpdatePublisher(context)
+        val homeCrest = com.liveglance.app.engine.sports.SportsBadgeRenderer.renderSingleCrestBitmap(
+            abbr = "LIV",
+            logo = null,
+            clubColor = 0xFFC8102E.toInt()
+        )
+        val awayCrest = com.liveglance.app.engine.sports.SportsBadgeRenderer.renderSingleCrestBitmap(
+            abbr = "ARS",
+            logo = null,
+            clubColor = 0xFF063672.toInt()
+        )
+        assertEquals(128, homeCrest.width)
+        assertEquals(128, awayCrest.height)
+        assertEquals(74, com.liveglance.app.engine.sports.SportsBadgeRenderer.estimateMatchProgress("in", "67'"))
+        assertEquals(50, com.liveglance.app.engine.sports.SportsBadgeRenderer.estimateMatchProgress("in", "HT"))
+        assertEquals(100, com.liveglance.app.engine.sports.SportsBadgeRenderer.estimateMatchProgress("post", "FT"))
+
+        val rainNotif = publisher.buildNotification(
+            LiveUpdateRequest(
+                module = FeatureModule.WEATHER,
+                title = "Rain",
+                shortChipText = "16°C",
+                smallIconRes = R.drawable.ic_notif_weather_rain,
+                template = LiveUpdateTemplate.Metric(
+                    metrics = listOf(LiveMetricItem("Temp", LiveMetricValue.IntVal(16, "°C")))
+                )
+            )
+        )
+        assertEquals(R.drawable.ic_notif_weather_rain, rainNotif.smallIcon.resId)
+
+        val dualBadge = com.liveglance.app.engine.sports.SportsBadgeRenderer.compositeDualCrest(
+            homeAbbr = "LIV",
+            awayAbbr = "ARS",
+            homeLogo = null,
+            awayLogo = null,
+            homeColor = 0xFFC8102E.toInt(),
+            awayColor = 0xFF063672.toInt()
+        )
+        val sportsNotif = publisher.buildNotification(
+            LiveUpdateRequest(
+                module = FeatureModule.SPORTS,
+                title = "Liverpool 2 – 1 Arsenal",
+                subText = "Premier League",
+                shortChipText = "2-1 67'",
+                largeIcon = dualBadge,
+                template = LiveUpdateTemplate.Progress(
+                    body = "67' · LIV 2–1 ARS",
+                    progress = 74,
+                    segments = listOf(
+                        ProgressSegmentSpec(50, 0xFFC8102E.toInt()),
+                        ProgressSegmentSpec(50, 0xFF063672.toInt())
+                    ),
+                    points = listOf(ProgressPointSpec(50, 0xFFFFFFFF.toInt())),
+                    startIconBitmap = homeCrest,
+                    endIconBitmap = awayCrest,
+                    trackerIconRes = R.drawable.ic_notif_sports
+                )
+            )
+        )
+        assertTrue(sportsNotif.hasPromotableCharacteristics())
+        assertTrue(sportsNotif.getLargeIcon() != null)
+        assertEquals(
+            "android.app.Notification\$ProgressStyle",
+            sportsNotif.extras.getString(Notification.EXTRA_TEMPLATE)
+        )
     }
 }

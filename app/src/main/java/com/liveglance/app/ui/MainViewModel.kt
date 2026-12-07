@@ -32,6 +32,7 @@ import com.liveglance.app.engine.sports.EspnTeam
 import com.liveglance.app.engine.sports.LeagueOption
 import com.liveglance.app.engine.travel.FlightTrackerEngine
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -80,14 +81,50 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private val _leagueTeams = MutableStateFlow<List<EspnTeam>>(emptyList())
     val leagueTeams: StateFlow<List<EspnTeam>> = _leagueTeams.asStateFlow()
 
+    private val _teamSearchResults = MutableStateFlow<List<com.liveglance.app.engine.sports.TeamSearchResult>>(emptyList())
+    val teamSearchResults: StateFlow<List<com.liveglance.app.engine.sports.TeamSearchResult>> = _teamSearchResults.asStateFlow()
+
     private val _tickerResults = MutableStateFlow<List<YahooSearchQuote>>(emptyList())
     val tickerResults: StateFlow<List<YahooSearchQuote>> = _tickerResults.asStateFlow()
 
     private val _isSearching = MutableStateFlow(false)
     val isSearching: StateFlow<Boolean> = _isSearching.asStateFlow()
 
+    private var sportsSearchJob: Job? = null
+    private var leagueLoadJob: Job? = null
+    private var tickerSearchJob: Job? = null
+
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
+
+    init {
+        migrateSoccerTeamsToAllCompetitions()
+    }
+
+    private fun migrateSoccerTeamsToAllCompetitions() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val existing = db.sportsTeamDao().getAll()
+            val soccerTeams = existing.filter { it.sport.equals("soccer", ignoreCase = true) }
+            val needsMigration = soccerTeams.any { it.league != EspnClient.ALL_COMPETITIONS_LEAGUE }
+            if (!needsMigration) return@launch
+
+            val grouped = soccerTeams.groupBy { it.espnTeamId }
+            for ((espnId, rows) in grouped) {
+                val primary = rows.first()
+                rows.forEach { db.sportsTeamDao().deleteById(it.id) }
+                db.sportsTeamDao().upsert(
+                    SportsTeamEntity(
+                        id = "soccer:${EspnClient.ALL_COMPETITIONS_LEAGUE}:$espnId",
+                        sport = "soccer",
+                        league = EspnClient.ALL_COMPETITIONS_LEAGUE,
+                        espnTeamId = espnId,
+                        displayName = primary.displayName,
+                        abbreviation = primary.abbreviation
+                    )
+                )
+            }
+        }
+    }
 
     fun refreshReadiness() {
         _readiness.value = SystemStatusHelper.checkReadiness(appContext)
@@ -135,24 +172,85 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     fun setFlightApiKey(key: String) = viewModelScope.launch(Dispatchers.IO) { prefs.setFlightApiKey(key) }
 
     // Sports (#4)
-    fun loadTeamsForLeague(option: LeagueOption) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _isSearching.value = true
-            _leagueTeams.value = EspnClient.fetchTeamsForLeague(option.sport, option.league)
+    fun searchSportsTeams(query: String) {
+        val clean = query.trim()
+        sportsSearchJob?.cancel()
+        if (clean.length < 2) {
+            _teamSearchResults.value = emptyList()
             _isSearching.value = false
+            return
+        }
+        sportsSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            _isSearching.value = true
+            try {
+                _teamSearchResults.value = EspnClient.searchTeamsGlobal(clean)
+            } finally {
+                _isSearching.value = false
+            }
         }
     }
 
+    fun clearSportsSearch() {
+        sportsSearchJob?.cancel()
+        _teamSearchResults.value = emptyList()
+        _isSearching.value = false
+    }
+
+    fun loadTeamsForLeague(option: LeagueOption) {
+        leagueLoadJob?.cancel()
+        leagueLoadJob = viewModelScope.launch(Dispatchers.IO) {
+            _isSearching.value = true
+            try {
+                _leagueTeams.value = EspnClient.fetchTeamsForLeague(option.sport, option.league)
+            } finally {
+                _isSearching.value = false
+            }
+        }
+    }
+
+    fun addSportsTeamFromSearch(result: com.liveglance.app.engine.sports.TeamSearchResult) {
+        saveDeduplicatedTeam(
+            sport = result.sport,
+            rawLeague = result.league,
+            espnTeamId = result.espnTeamId,
+            displayName = result.displayName,
+            abbreviation = result.abbreviation
+        )
+    }
+
     fun addSportsTeam(option: LeagueOption, team: EspnTeam) {
+        saveDeduplicatedTeam(
+            sport = option.sport,
+            rawLeague = option.league,
+            espnTeamId = team.id,
+            displayName = team.displayName,
+            abbreviation = team.abbreviation.ifBlank { team.displayName.take(3).uppercase() }
+        )
+    }
+
+    private fun saveDeduplicatedTeam(
+        sport: String,
+        rawLeague: String,
+        espnTeamId: String,
+        displayName: String,
+        abbreviation: String
+    ) {
         viewModelScope.launch(Dispatchers.IO) {
+            val cleanSport = sport.lowercase()
+            val storedLeague = EspnClient.normalizedLeagueForStorage(cleanSport, rawLeague)
+            // Remove any older per-competition duplicates for this team
+            db.sportsTeamDao().getAll()
+                .filter { it.sport.equals(cleanSport, ignoreCase = true) && it.espnTeamId == espnTeamId }
+                .forEach { db.sportsTeamDao().deleteById(it.id) }
+
             db.sportsTeamDao().upsert(
                 SportsTeamEntity(
-                    id = "${option.sport}:${option.league}:${team.id}",
-                    sport = option.sport,
-                    league = option.league,
-                    espnTeamId = team.id,
-                    displayName = team.displayName,
-                    abbreviation = team.abbreviation.ifBlank { team.displayName.take(3).uppercase() }
+                    id = "$cleanSport:$storedLeague:$espnTeamId",
+                    sport = cleanSport,
+                    league = storedLeague,
+                    espnTeamId = espnTeamId,
+                    displayName = displayName,
+                    abbreviation = abbreviation.ifBlank { displayName.take(3).uppercase() }
                 )
             )
             EngineScheduler.syncAllSchedules(appContext)
@@ -165,11 +263,27 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
 
     // Finance (#5)
     fun searchTickers(query: String) {
-        viewModelScope.launch(Dispatchers.IO) {
-            _isSearching.value = true
-            _tickerResults.value = YahooFinanceClient.searchTickers(query)
+        val clean = query.trim()
+        tickerSearchJob?.cancel()
+        if (clean.isBlank()) {
+            _tickerResults.value = emptyList()
             _isSearching.value = false
+            return
         }
+        tickerSearchJob = viewModelScope.launch(Dispatchers.IO) {
+            _isSearching.value = true
+            try {
+                _tickerResults.value = YahooFinanceClient.searchTickers(clean)
+            } finally {
+                _isSearching.value = false
+            }
+        }
+    }
+
+    fun clearTickerSearch() {
+        tickerSearchJob?.cancel()
+        _tickerResults.value = emptyList()
+        _isSearching.value = false
     }
 
     fun addTicker(symbol: String, name: String) {
@@ -253,8 +367,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     module = FeatureModule.WEATHER,
                     notificationId = 9901,
                     dedupKey = "test_metric",
-                    title = "Weather",
+                    title = "Rain",
                     shortChipText = "16°C",
+                    smallIconRes = com.liveglance.app.R.drawable.ic_notif_weather_rain,
                     template = LiveUpdateTemplate.Metric(
                         metrics = listOf(
                             LiveMetricItem("Temp", LiveMetricValue.IntVal(16, "°C")),
@@ -264,6 +379,65 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                         criticalIndex = 0
                     )
                 )
+
+                "SPORTS" -> {
+                    val sampleMatch = com.liveglance.app.engine.sports.MatchSnapshot(
+                        eventId = "sample_pl",
+                        homeAbbr = "LIV",
+                        awayAbbr = "ARS",
+                        homeName = "Liverpool",
+                        awayName = "Arsenal",
+                        homeScore = "2",
+                        awayScore = "1",
+                        state = "in",
+                        shortDetail = "67'",
+                        startEpochMs = now - 67 * 60_000L,
+                        homeLogoUrl = "https://a.espncdn.com/i/teamlogos/soccer/500/364.png",
+                        awayLogoUrl = "https://a.espncdn.com/i/teamlogos/soccer/500/359.png",
+                        homeColorHex = "C8102E",
+                        awayColorHex = "063672"
+                    )
+                    val homeColor = com.liveglance.app.engine.sports.SportsBadgeRenderer.readableSegmentColor(
+                        sampleMatch.homeColorHex, 0xFFC8102E.toInt()
+                    )
+                    val awayColor = com.liveglance.app.engine.sports.SportsBadgeRenderer.readableSegmentColor(
+                        sampleMatch.awayColorHex, 0xFF063672.toInt()
+                    )
+                    val homeCrest = runCatching {
+                        com.liveglance.app.engine.sports.SportsBadgeRenderer.renderTeamCrest(
+                            sampleMatch.homeLogoUrl, sampleMatch.homeAbbr, sampleMatch.homeColorHex, homeColor
+                        )
+                    }.getOrNull()
+                    val awayCrest = runCatching {
+                        com.liveglance.app.engine.sports.SportsBadgeRenderer.renderTeamCrest(
+                            sampleMatch.awayLogoUrl, sampleMatch.awayAbbr, sampleMatch.awayColorHex, awayColor
+                        )
+                    }.getOrNull()
+                    val dualBadge = runCatching {
+                        com.liveglance.app.engine.sports.SportsBadgeRenderer.renderMatchBadge(sampleMatch)
+                    }.getOrNull()
+                    LiveUpdateRequest(
+                        module = FeatureModule.SPORTS,
+                        notificationId = 9905,
+                        dedupKey = "test_sports",
+                        title = "${sampleMatch.homeName} ${sampleMatch.homeScore} – ${sampleMatch.awayScore} ${sampleMatch.awayName}",
+                        subText = "Premier League",
+                        shortChipText = "2-1 67'",
+                        largeIcon = dualBadge,
+                        template = LiveUpdateTemplate.Progress(
+                            body = "67' · 2nd Half · LIV 2–1 ARS",
+                            progress = com.liveglance.app.engine.sports.SportsBadgeRenderer.estimateMatchProgress("in", "67'"),
+                            segments = listOf(
+                                ProgressSegmentSpec(50, homeColor),
+                                ProgressSegmentSpec(50, awayColor)
+                            ),
+                            points = listOf(ProgressPointSpec(50, 0xFFFFFFFF.toInt())),
+                            startIconBitmap = homeCrest,
+                            endIconBitmap = awayCrest,
+                            trackerIconRes = com.liveglance.app.R.drawable.ic_notif_sports
+                        )
+                    )
+                }
 
                 "PROGRESS" -> LiveUpdateRequest(
                     module = FeatureModule.FOOD_ORDERS,
@@ -309,8 +483,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                     module = FeatureModule.SEVERE_ALERTS,
                     notificationId = 9904,
                     dedupKey = "test_bigtext",
-                    title = "Weather alert",
-                    shortChipText = "Alert",
+                    title = "Thunderstorm warning",
+                    shortChipText = "Storm",
+                    smallIconRes = com.liveglance.app.R.drawable.ic_notif_weather_storm,
                     template = LiveUpdateTemplate.BigText(
                         summary = "Promoted BigText Live Update verification",
                         expandedText = "This verifies that Glance can publish promoted BigTextStyle Live Updates with Android Advanced Protection enabled."

@@ -12,9 +12,11 @@ import androidx.compose.ui.test.performClick
 import com.liveglance.app.core.data.AppSettings
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.liveupdate.SystemReadiness
+import com.liveglance.app.engine.device.TorchState
 import com.liveglance.app.ui.components.FloatingExpressiveNavDock
 import com.liveglance.app.ui.components.MainTab
 import com.liveglance.app.ui.screens.ActivityScreen
+import com.liveglance.app.ui.screens.FlashlightBrightnessSheetContent
 import com.liveglance.app.ui.screens.HomeScreen
 import com.liveglance.app.ui.screens.SettingsScreen
 import com.liveglance.app.ui.theme.LiveGlanceTheme
@@ -154,5 +156,38 @@ class ComposeUiRobolectricTest {
 
         composeRule.onNodeWithContentDescription("Home").performClick()
         assertEquals(MainTab.HOME, latestTab)
+    }
+
+    @Test
+    fun flashlightBrightnessSheetAppliesPresetsAndStepsCleanly() {
+        assertEquals(100, TorchState.levelToPercent(45, 45))
+        assertEquals(2, TorchState.levelToPercent(1, 45))
+        assertEquals(23, TorchState.percentToLevel(50, 45))
+        assertEquals(36, TorchState.stepLevel(45, 45, -1))
+        assertEquals(1, TorchState.stepLevel(3, 45, -1))
+        assertEquals(45, TorchState.stepLevel(40, 45, +1))
+
+        var appliedLevel = -1
+        var toggled = false
+        composeRule.setContent {
+            LiveGlanceTheme(dynamicColor = false) {
+                FlashlightBrightnessSheetContent(
+                    torchState = TorchState(isOn = true, currentLevel = 45, maxLevel = 45, defaultLevel = 25),
+                    onTogglePower = { toggled = true },
+                    onSetLevel = { level, _ -> appliedLevel = level }
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("100%").assertIsDisplayed()
+        composeRule.onNodeWithText("Level 45 of 45").assertIsDisplayed()
+        composeRule.onNodeWithText("50%").performClick()
+        assertEquals(23, appliedLevel)
+
+        composeRule.onNodeWithText("Min").performClick()
+        assertEquals(1, appliedLevel)
+
+        composeRule.onNodeWithText("Turn off flashlight").performClick()
+        assertEquals(true, toggled)
     }
 }

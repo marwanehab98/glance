@@ -50,6 +50,14 @@ class LiveUpdateActionReceiver : BroadcastReceiver() {
                     ACTION_TORCH_TOGGLE_STRENGTH -> {
                         FlashlightController.toggleStrength(context)
                     }
+
+                    ACTION_TORCH_DIM -> {
+                        FlashlightController.stepStrength(context, direction = -1)
+                    }
+
+                    ACTION_TORCH_BRIGHTEN -> {
+                        FlashlightController.stepStrength(context, direction = +1)
+                    }
                 }
             } finally {
                 pendingResult.finish()
@@ -61,6 +69,8 @@ class LiveUpdateActionReceiver : BroadcastReceiver() {
         const val ACTION_DISMISS = "com.liveglance.app.ACTION_DISMISS"
         const val ACTION_TORCH_OFF = "com.liveglance.app.ACTION_TORCH_OFF"
         const val ACTION_TORCH_TOGGLE_STRENGTH = "com.liveglance.app.ACTION_TORCH_TOGGLE_STRENGTH"
+        const val ACTION_TORCH_DIM = "com.liveglance.app.ACTION_TORCH_DIM"
+        const val ACTION_TORCH_BRIGHTEN = "com.liveglance.app.ACTION_TORCH_BRIGHTEN"
 
         const val EXTRA_NOTIFICATION_ID = "notification_id"
         const val EXTRA_DEDUP_KEY = "dedup_key"

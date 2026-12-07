@@ -133,7 +133,7 @@ enum class FeatureModule(
     FLASHLIGHT(
         key = "flashlight",
         title = "Flashlight",
-        subtitle = "Active timer, Turn Off & Dim/Bright controls",
+        subtitle = "Active timer, −/+ steps & brightness slider",
         category = ModuleCategory.DEVICE,
         channelId = "live_flashlight",
         channelName = "Flashlight Live Updates",

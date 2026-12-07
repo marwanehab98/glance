@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material.icons.rounded.Flight
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.SportsSoccer
@@ -73,6 +74,7 @@ import com.liveglance.app.ui.components.GroupPosition
 import com.liveglance.app.ui.components.MainTab
 import com.liveglance.app.ui.screens.ActivityScreen
 import com.liveglance.app.ui.screens.FinanceConfigScreen
+import com.liveglance.app.ui.screens.FlashlightBrightnessModalSheet
 import com.liveglance.app.ui.screens.FlightTrackerScreen
 import com.liveglance.app.ui.screens.HomeScreen
 import com.liveglance.app.ui.screens.SettingsScreen
@@ -112,11 +114,13 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
     val trackedFlights by vm.trackedFlights.collectAsStateWithLifecycle()
     val installedApps by vm.installedApps.collectAsStateWithLifecycle()
     val leagueTeams by vm.leagueTeams.collectAsStateWithLifecycle()
+    val teamSearchResults by vm.teamSearchResults.collectAsStateWithLifecycle()
     val tickerResults by vm.tickerResults.collectAsStateWithLifecycle()
     val isSearching by vm.isSearching.collectAsStateWithLifecycle()
     val statusBanner by vm.statusBanner.collectAsStateWithLifecycle()
 
     var showQuickActionsSheet by remember { mutableStateOf(false) }
+    var showFlashlightSheet by remember { mutableStateOf(false) }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -250,6 +254,7 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                                         FeatureModule.FOOD_ORDERS -> navController.navigate("config_apps_food")
                                         FeatureModule.PACKAGE_DELIVERY -> navController.navigate("config_apps_package")
                                         FeatureModule.TRAVEL -> navController.navigate("config_flights")
+                                        FeatureModule.FLASHLIGHT -> showFlashlightSheet = true
                                         else -> selectedTab = MainTab.SETTINGS
                                     }
                                 },
@@ -310,8 +315,12 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
             composable("config_sports") {
                 SportsConfigScreen(
                     followedTeams = sportsTeams,
+                    teamSearchResults = teamSearchResults,
                     leagueTeams = leagueTeams,
                     isSearching = isSearching,
+                    onSearchTeams = vm::searchSportsTeams,
+                    onClearSearch = vm::clearSportsSearch,
+                    onAddSearchTeam = vm::addSportsTeamFromSearch,
                     onSelectLeague = vm::loadTeamsForLeague,
                     onAddTeam = vm::addSportsTeam,
                     onRemoveTeam = vm::removeSportsTeam,
@@ -325,6 +334,7 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                     searchResults = tickerResults,
                     isSearching = isSearching,
                     onSearch = vm::searchTickers,
+                    onClearSearch = vm::clearTickerSearch,
                     onAddTicker = vm::addTicker,
                     onRemoveTicker = vm::removeTicker,
                     onBack = { navController.popBackStack() }
@@ -424,6 +434,16 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                 )
                 ExpressiveGroupedRow(
                     position = GroupPosition.MIDDLE,
+                    title = "Flashlight brightness",
+                    subtitle = "Fine-grained brightness slider & presets",
+                    icon = Icons.Rounded.FlashlightOn,
+                    onClick = {
+                        showQuickActionsSheet = false
+                        showFlashlightSheet = true
+                    }
+                )
+                ExpressiveGroupedRow(
+                    position = GroupPosition.MIDDLE,
                     title = "Track a flight",
                     subtitle = "Add a manual flight Live Update",
                     icon = Icons.Rounded.Flight,
@@ -457,5 +477,11 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                 Spacer(Modifier.height(24.dp))
             }
         }
+    }
+
+    if (showFlashlightSheet) {
+        FlashlightBrightnessModalSheet(
+            onDismiss = { showFlashlightSheet = false }
+        )
     }
 }

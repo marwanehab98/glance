@@ -1,0 +1,11 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- Cloud + 3 crisp angled raindrops -->
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M6.5,14H18C19.7,14 21,12.7 21,11C21,9.4 19.8,8.1 18.2,8C17.6,5.7 15.5,4 13,4C10.1,4 7.7,6.2 7.5,9C5.5,9.2 4,10.8 4,12.8C4,13.5 5.1,14 6.5,14Z M7.7,16L6.3,20.5H8.3L9.7,16Z M12.2,16L10.8,20.5H12.8L14.2,16Z M16.7,16L15.3,20.5H17.3L18.7,16Z" />
+</vector>

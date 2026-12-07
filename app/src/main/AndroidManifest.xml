@@ -60,6 +60,15 @@
             </intent-filter>
         </activity>
 
+        <!-- Transparent floating Flashlight brightness slider launched from Live Update tap -->
+        <activity
+            android:name=".FlashlightSliderActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:launchMode="singleInstance"
+            android:showWhenLocked="true"
+            android:theme="@style/Theme.LiveGlance.Transparent" />
+
         <!-- Opt-in NotificationListenerService for #11 Food, #12 Packages & optional mirroring -->
         <service
             android:name=".engine.listener.LiveGlanceNotificationListener"

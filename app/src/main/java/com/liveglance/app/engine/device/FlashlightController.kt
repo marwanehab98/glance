@@ -7,6 +7,7 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Handler
 import android.os.Looper
+import com.liveglance.app.FlashlightSliderActivity
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.liveupdate.LiveMetricItem
@@ -18,19 +19,65 @@ import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlin.math.roundToInt
+
+data class TorchState(
+    val isOn: Boolean = false,
+    val currentLevel: Int = 1,
+    val maxLevel: Int = 1,
+    val defaultLevel: Int = 1,
+    val startedAtMs: Long = 0L
+) {
+    val supportsStrength: Boolean get() = maxLevel > 1
+    val percent: Int get() = levelToPercent(currentLevel, maxLevel)
+
+    companion object {
+        fun levelToPercent(level: Int, maxLevel: Int): Int {
+            if (maxLevel <= 1) return 100
+            return ((level.coerceIn(1, maxLevel).toFloat() / maxLevel.toFloat()) * 100f)
+                .roundToInt()
+                .coerceIn(1, 100)
+        }
+
+        fun percentToLevel(percent: Int, maxLevel: Int): Int {
+            if (maxLevel <= 1) return 1
+            return ((percent.coerceIn(1, 100) / 100f) * maxLevel.toFloat())
+                .roundToInt()
+                .coerceIn(1, maxLevel)
+        }
+
+        fun stepLevel(currentLevel: Int, maxLevel: Int, direction: Int): Int {
+            if (maxLevel <= 1) return 1
+            val delta = (maxLevel * 0.20f).roundToInt().coerceAtLeast(1)
+            return (currentLevel + direction * delta).coerceIn(1, maxLevel)
+        }
+    }
+}
 
 object FlashlightController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     @Volatile private var callback: CameraManager.TorchCallback? = null
     @Volatile private var activeCameraId: String? = null
     @Volatile private var torchStartedAtMs: Long = 0L
+    @Volatile private var lastKnownLevel: Int = 0
+    @Volatile private var pendingPublishJob: Job? = null
+
+    private val _torchState = MutableStateFlow(TorchState())
+    val torchState: StateFlow<TorchState> = _torchState.asStateFlow()
 
     fun register(context: Context) {
         if (callback != null) return
         val appContext = context.applicationContext
         val cm = appContext.getSystemService(CameraManager::class.java) ?: return
+
+        refreshState(appContext)
 
         val cb = object : CameraManager.TorchCallback() {
             override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
@@ -40,18 +87,38 @@ object FlashlightController {
                         torchStartedAtMs = System.currentTimeMillis()
                     }
                     activeCameraId = cameraId
-                    scope.launch {
-                        val settings = PreferencesStore(appContext).currentSettings()
-                        if (settings.isEnabled(FeatureModule.FLASHLIGHT)) {
-                            publishTorchLiveUpdate(appContext, cameraId, torchStartedAtMs)
-                        }
-                    }
+                    val state = readTorchState(cm, cameraId, isOn = true)
+                    _torchState.value = state
+                    schedulePublish(appContext, cameraId, torchStartedAtMs, immediate = true)
                 } else {
                     if (activeCameraId == null || activeCameraId == cameraId) {
                         activeCameraId = null
                         torchStartedAtMs = 0L
+                        pendingPublishJob?.cancel()
+                        val state = readTorchState(cm, cameraId, isOn = false)
+                        _torchState.value = state
                         LiveUpdatePublisher(appContext).cancelModule(FeatureModule.FLASHLIGHT)
                     }
+                }
+            }
+
+            override fun onTorchStrengthLevelChanged(cameraId: String, newStrengthLevel: Int) {
+                super.onTorchStrengthLevelChanged(cameraId, newStrengthLevel)
+                if (activeCameraId == null || activeCameraId == cameraId) {
+                    activeCameraId = cameraId
+                    lastKnownLevel = newStrengthLevel
+                    val started = torchStartedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis().also {
+                        torchStartedAtMs = it
+                    }
+                    val prev = _torchState.value
+                    val maxLevel = readMaxLevel(cm, cameraId).coerceAtLeast(prev.maxLevel)
+                    _torchState.value = prev.copy(
+                        isOn = true,
+                        currentLevel = newStrengthLevel.coerceIn(1, maxLevel),
+                        maxLevel = maxLevel,
+                        startedAtMs = started
+                    )
+                    schedulePublish(appContext, cameraId, started, immediate = false)
                 }
             }
         }
@@ -62,28 +129,123 @@ object FlashlightController {
     fun unregister(context: Context) {
         val cb = callback ?: return
         callback = null
+        pendingPublishJob?.cancel()
         val cm = context.applicationContext.getSystemService(CameraManager::class.java) ?: return
         runCatching { cm.unregisterTorchCallback(cb) }
     }
 
+    fun refreshState(context: Context): TorchState {
+        val cm = context.applicationContext.getSystemService(CameraManager::class.java) ?: return _torchState.value
+        val camId = activeCameraId ?: findRearFlashCameraId(cm) ?: return _torchState.value
+        val isOn = activeCameraId != null || _torchState.value.isOn
+        val state = readTorchState(cm, camId, isOn = isOn)
+        _torchState.value = state
+        return state
+    }
+
+    fun turnOn(context: Context, level: Int? = null): Boolean {
+        val appContext = context.applicationContext
+        val cm = appContext.getSystemService(CameraManager::class.java) ?: return false
+        val camId = activeCameraId ?: findRearFlashCameraId(cm) ?: return false
+        return runCatching {
+            val maxLevel = readMaxLevel(cm, camId)
+            val defaultLevel = readDefaultLevel(cm, camId, maxLevel)
+            if (maxLevel > 1) {
+                val target = (level ?: lastKnownLevel.takeIf { it in 1..maxLevel } ?: defaultLevel)
+                    .coerceIn(1, maxLevel)
+                cm.turnOnTorchWithStrengthLevel(camId, target)
+                lastKnownLevel = target
+            } else {
+                cm.setTorchMode(camId, true)
+            }
+            activeCameraId = camId
+            if (torchStartedAtMs == 0L) torchStartedAtMs = System.currentTimeMillis()
+            val state = readTorchState(cm, camId, isOn = true)
+            _torchState.value = state
+            schedulePublish(appContext, camId, torchStartedAtMs, immediate = true)
+            true
+        }.getOrDefault(false)
+    }
+
     fun turnOff(context: Context): Boolean {
-        val cm = context.applicationContext.getSystemService(CameraManager::class.java) ?: return false
+        val appContext = context.applicationContext
+        val cm = appContext.getSystemService(CameraManager::class.java) ?: return false
         val camId = activeCameraId ?: findRearFlashCameraId(cm) ?: return false
         return runCatching {
             cm.setTorchMode(camId, false)
             activeCameraId = null
             torchStartedAtMs = 0L
-            LiveUpdatePublisher(context.applicationContext).cancelModule(FeatureModule.FLASHLIGHT)
+            pendingPublishJob?.cancel()
+            _torchState.value = readTorchState(cm, camId, isOn = false)
+            LiveUpdatePublisher(appContext).cancelModule(FeatureModule.FLASHLIGHT)
             true
         }.getOrDefault(false)
     }
 
-    fun toggleStrength(context: Context): Boolean {
-        val cm = context.applicationContext.getSystemService(CameraManager::class.java) ?: return false
+    fun setStrengthLevel(
+        context: Context,
+        level: Int,
+        publishImmediately: Boolean = false
+    ): Boolean {
+        val appContext = context.applicationContext
+        val cm = appContext.getSystemService(CameraManager::class.java) ?: return false
         val camId = activeCameraId ?: findRearFlashCameraId(cm) ?: return false
         return runCatching {
-            val chars = cm.getCameraCharacteristics(camId)
-            val maxLevel = chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+            val maxLevel = readMaxLevel(cm, camId)
+            if (maxLevel <= 1) return turnOn(appContext)
+            val clamped = level.coerceIn(1, maxLevel)
+            cm.turnOnTorchWithStrengthLevel(camId, clamped)
+            activeCameraId = camId
+            lastKnownLevel = clamped
+            if (torchStartedAtMs == 0L) torchStartedAtMs = System.currentTimeMillis()
+            _torchState.value = _torchState.value.copy(
+                isOn = true,
+                currentLevel = clamped,
+                maxLevel = maxLevel,
+                defaultLevel = readDefaultLevel(cm, camId, maxLevel),
+                startedAtMs = torchStartedAtMs
+            )
+            schedulePublish(appContext, camId, torchStartedAtMs, immediate = publishImmediately)
+            true
+        }.getOrDefault(false)
+    }
+
+    fun setStrengthPercent(
+        context: Context,
+        percent: Int,
+        publishImmediately: Boolean = true
+    ): Boolean {
+        val cm = context.applicationContext.getSystemService(CameraManager::class.java) ?: return false
+        val camId = activeCameraId ?: findRearFlashCameraId(cm) ?: return false
+        val maxLevel = readMaxLevel(cm, camId)
+        return setStrengthLevel(
+            context = context,
+            level = TorchState.percentToLevel(percent, maxLevel),
+            publishImmediately = publishImmediately
+        )
+    }
+
+    fun stepStrength(context: Context, direction: Int): Boolean {
+        val appContext = context.applicationContext
+        val cm = appContext.getSystemService(CameraManager::class.java) ?: return false
+        val camId = activeCameraId ?: findRearFlashCameraId(cm) ?: return false
+        return runCatching {
+            val maxLevel = readMaxLevel(cm, camId)
+            if (maxLevel <= 1) return false
+            val current = runCatching { cm.getTorchStrengthLevel(camId) }
+                .getOrDefault(_torchState.value.currentLevel)
+                .coerceIn(1, maxLevel)
+            val next = TorchState.stepLevel(current, maxLevel, direction)
+            setStrengthLevel(appContext, next, publishImmediately = true)
+        }.getOrDefault(false)
+    }
+
+    fun toggleStrength(context: Context): Boolean {
+        val appContext = context.applicationContext
+        val cm = appContext.getSystemService(CameraManager::class.java) ?: return false
+        val camId = activeCameraId ?: findRearFlashCameraId(cm) ?: return false
+        return runCatching {
+            val maxLevel = readMaxLevel(cm, camId)
             if (maxLevel <= 1) return false
             val current = cm.getTorchStrengthLevel(camId)
             val nextLevel = if (current > maxLevel / 2) {
@@ -91,11 +253,7 @@ object FlashlightController {
             } else {
                 maxLevel
             }
-            cm.turnOnTorchWithStrengthLevel(camId, nextLevel)
-            scope.launch {
-                publishTorchLiveUpdate(context.applicationContext, camId, torchStartedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis())
-            }
-            true
+            setStrengthLevel(appContext, nextLevel, publishImmediately = true)
         }.getOrDefault(false)
     }
 
@@ -103,13 +261,29 @@ object FlashlightController {
         val cm = context.getSystemService(CameraManager::class.java) ?: return false to ""
         val id = cameraId ?: findRearFlashCameraId(cm) ?: return false to ""
         return runCatching {
-            val chars = cm.getCameraCharacteristics(id)
-            val maxLevel = chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1
+            val maxLevel = readMaxLevel(cm, id)
             if (maxLevel <= 1) return false to ""
             val current = cm.getTorchStrengthLevel(id)
-            val pct = ((current.toFloat() / maxLevel.toFloat()) * 100f).toInt().coerceIn(1, 100)
-            true to "$pct%"
+            true to "${TorchState.levelToPercent(current, maxLevel)}%"
         }.getOrDefault(false to "")
+    }
+
+    private fun schedulePublish(
+        appContext: Context,
+        cameraId: String?,
+        startedAtMs: Long,
+        immediate: Boolean
+    ) {
+        pendingPublishJob?.cancel()
+        pendingPublishJob = scope.launch {
+            if (!immediate) {
+                delay(180L)
+            }
+            val settings = PreferencesStore(appContext).currentSettings()
+            if (settings.isEnabled(FeatureModule.FLASHLIGHT) && activeCameraId != null) {
+                publishTorchLiveUpdate(appContext, cameraId, startedAtMs)
+            }
+        }
     }
 
     suspend fun publishTorchLiveUpdate(context: Context, cameraId: String?, startedAtMs: Long) {
@@ -127,16 +301,34 @@ object FlashlightController {
 
         val actions = mutableListOf(LiveUpdateAction("Turn off", turnOffPi))
         if (hasStrength) {
-            val togglePi = PendingIntent.getBroadcast(
+            val dimPi = PendingIntent.getBroadcast(
                 context,
-                2402,
+                2403,
                 Intent(context, LiveUpdateActionReceiver::class.java).apply {
-                    action = LiveUpdateActionReceiver.ACTION_TORCH_TOGGLE_STRENGTH
+                    action = LiveUpdateActionReceiver.ACTION_TORCH_DIM
                 },
                 PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
             )
-            actions += LiveUpdateAction("Dim / Bright", togglePi)
+            val brightenPi = PendingIntent.getBroadcast(
+                context,
+                2404,
+                Intent(context, LiveUpdateActionReceiver::class.java).apply {
+                    action = LiveUpdateActionReceiver.ACTION_TORCH_BRIGHTEN
+                },
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+            actions += LiveUpdateAction("−", dimPi)
+            actions += LiveUpdateAction("+", brightenPi)
         }
+
+        val sliderPi = PendingIntent.getActivity(
+            context,
+            2405,
+            Intent(context, FlashlightSliderActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+            },
+            PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+        )
 
         val metrics = buildList {
             add(LiveMetricItem("Duration", LiveMetricValue.StopwatchVal(startedAtMs, chronometer = true)))
@@ -155,11 +347,44 @@ object FlashlightController {
                 chronometerCountDown = false,
                 template = LiveUpdateTemplate.Metric(metrics = metrics, criticalIndex = 0),
                 actions = actions,
+                contentIntent = sliderPi,
                 includeDefaultDismissAction = false
             ),
             bypassDismissCheck = true
         )
     }
+
+    private fun readTorchState(cm: CameraManager, camId: String, isOn: Boolean): TorchState {
+        val maxLevel = readMaxLevel(cm, camId)
+        val defaultLevel = readDefaultLevel(cm, camId, maxLevel)
+        val level = if (maxLevel > 1) {
+            runCatching {
+                if (isOn) cm.getTorchStrengthLevel(camId)
+                else lastKnownLevel.takeIf { it in 1..maxLevel } ?: defaultLevel
+            }.getOrDefault(defaultLevel).coerceIn(1, maxLevel)
+        } else {
+            1
+        }
+        if (isOn && maxLevel > 1) lastKnownLevel = level
+        return TorchState(
+            isOn = isOn,
+            currentLevel = level,
+            maxLevel = maxLevel,
+            defaultLevel = defaultLevel,
+            startedAtMs = if (isOn) torchStartedAtMs else 0L
+        )
+    }
+
+    private fun readMaxLevel(cm: CameraManager, camId: String): Int = runCatching {
+        (cm.getCameraCharacteristics(camId)
+            .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1).coerceAtLeast(1)
+    }.getOrDefault(1)
+
+    private fun readDefaultLevel(cm: CameraManager, camId: String, maxLevel: Int): Int = runCatching {
+        (cm.getCameraCharacteristics(camId)
+            .get(CameraCharacteristics.FLASH_INFO_STRENGTH_DEFAULT_LEVEL) ?: maxLevel)
+            .coerceIn(1, maxLevel)
+    }.getOrDefault(maxLevel)
 
     private fun findRearFlashCameraId(cm: CameraManager): String? = runCatching {
         cm.cameraIdList.firstOrNull { id ->

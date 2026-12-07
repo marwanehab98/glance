@@ -123,4 +123,17 @@ class WeatherAndCalendarTest {
         )
         assertTrue(LiveUpdateValidator.validate(valid).isEmpty())
     }
+
+    @Test
+    fun weatherIconMapperCoversAllConditionsAndDayNight() {
+        assertEquals(R.drawable.ic_notif_weather_sunny, com.liveglance.app.engine.weather.WeatherIconMapper.iconFor(0, isDay = true))
+        assertEquals(R.drawable.ic_notif_weather_night, com.liveglance.app.engine.weather.WeatherIconMapper.iconFor(0, isDay = false))
+        assertEquals(R.drawable.ic_notif_weather_partly_cloudy, com.liveglance.app.engine.weather.WeatherIconMapper.iconFor(2, isDay = true))
+        assertEquals(R.drawable.ic_notif_weather, com.liveglance.app.engine.weather.WeatherIconMapper.iconFor(3, isDay = true))
+        assertEquals(R.drawable.ic_notif_weather_fog, com.liveglance.app.engine.weather.WeatherIconMapper.iconFor(45, isDay = true))
+        assertEquals(R.drawable.ic_notif_weather_rain, com.liveglance.app.engine.weather.WeatherIconMapper.iconFor(61, isDay = true))
+        assertEquals(R.drawable.ic_notif_weather_snow, com.liveglance.app.engine.weather.WeatherIconMapper.iconFor(73, isDay = true))
+        assertEquals(R.drawable.ic_notif_weather_storm, com.liveglance.app.engine.weather.WeatherIconMapper.iconFor(95, isDay = true))
+        assertEquals(R.drawable.ic_notif_weather_storm, com.liveglance.app.engine.weather.WeatherIconMapper.iconForSevereAlert("Thunderstorm Warning", 95))
+    }
 }

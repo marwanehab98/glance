@@ -40,7 +40,10 @@ sealed class LiveUpdateTemplate {
         val progress: Int,
         val segments: List<ProgressSegmentSpec>,
         val points: List<ProgressPointSpec> = emptyList(),
-        val indeterminate: Boolean = false
+        val indeterminate: Boolean = false,
+        val startIconBitmap: Bitmap? = null,
+        val endIconBitmap: Bitmap? = null,
+        val trackerIconRes: Int? = null
     ) : LiveUpdateTemplate()
     data class Metric(
         val metrics: List<LiveMetricItem>,
@@ -67,6 +70,7 @@ data class LiveUpdateRequest(
     val actions: List<LiveUpdateAction> = emptyList(),
     val contentIntent: PendingIntent? = null,
     val largeIcon: Bitmap? = null,
+    val smallIconRes: Int? = null,
     val sourceApp: String = "Glance",
     val includeDefaultDismissAction: Boolean = true,
     val dismissCooldownMs: Long = 2 * 60 * 60 * 1000L // 2h default
