@@ -1,0 +1,65 @@
+package com.liveglance.app.core.data
+
+import androidx.room.Entity
+import androidx.room.PrimaryKey
+
+@Entity(tableName = "sports_teams")
+data class SportsTeamEntity(
+    @PrimaryKey val id: String, // e.g. "soccer:eng.1:364"
+    val sport: String,          // e.g. "soccer", "basketball", "football"
+    val league: String,         // e.g. "eng.1", "uefa.champions", "nba"
+    val espnTeamId: String,
+    val displayName: String,
+    val abbreviation: String
+)
+
+@Entity(tableName = "finance_tickers")
+data class FinanceTickerEntity(
+    @PrimaryKey val symbol: String, // e.g. "AAPL"
+    val displayName: String,
+    val lastPrice: Double = 0.0,
+    val lastChangePercent: Double = 0.0,
+    val lastUpdatedMs: Long = 0L
+)
+
+@Entity(tableName = "watched_apps")
+data class WatchedAppEntity(
+    @PrimaryKey val packageName: String,
+    val appName: String,
+    val category: String // "FOOD", "PACKAGE", "AIRLINE"
+)
+
+@Entity(tableName = "tracked_flights")
+data class TrackedFlightEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val flightNumber: String,
+    val origin: String,
+    val destination: String,
+    val departureEpochMs: Long,
+    val arrivalEpochMs: Long,
+    val gate: String = "",
+    val terminal: String = "",
+    val status: String = "Scheduled",
+    val source: String = "MANUAL" // "MANUAL" or "CALENDAR"
+)
+
+@Entity(tableName = "activity_logs")
+data class ActivityLogEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val moduleKey: String,
+    val title: String,
+    val body: String,
+    val chipText: String,
+    val templateType: String, // "METRIC", "PROGRESS", "BIG_TEXT", "STANDARD"
+    val sourceApp: String = "Glance",
+    val timestampMs: Long,
+    val active: Boolean = true,
+    val notificationId: Int
+)
+
+@Entity(tableName = "dismissed_alerts")
+data class DismissedAlertEntity(
+    @PrimaryKey val dedupKey: String,
+    val dismissedAtMs: Long,
+    val expiresAtMs: Long
+)

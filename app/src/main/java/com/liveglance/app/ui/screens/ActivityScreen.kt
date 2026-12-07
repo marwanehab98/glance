@@ -1,0 +1,263 @@
+package com.liveglance.app.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBars
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.NotificationsActive
+import androidx.compose.material3.FilterChip
+import androidx.compose.material3.FilterChipDefaults
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.unit.dp
+import com.liveglance.app.core.data.ActivityLogEntity
+import com.liveglance.app.core.data.FeatureModule
+import com.liveglance.app.core.data.ModuleCategory
+import com.liveglance.app.core.liveupdate.SystemReadiness
+import com.liveglance.app.ui.components.ExpressiveGroupedRow
+import com.liveglance.app.ui.components.ExpressiveScreenHeader
+import com.liveglance.app.ui.components.ExpressiveSectionLabel
+import com.liveglance.app.ui.components.GroupPosition
+import com.liveglance.app.ui.components.groupPositionFor
+import com.liveglance.app.ui.theme.glanceCardBackground
+import com.liveglance.app.ui.theme.glancePageBackground
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
+
+@Composable
+fun ActivityScreen(
+    logs: List<ActivityLogEntity>,
+    readiness: SystemReadiness,
+    onOpenTestParser: () -> Unit,
+    onSendQuickTest: () -> Unit,
+    onClearLogs: () -> Unit,
+    listState: LazyListState = rememberLazyListState()
+) {
+    var selectedFilter by remember { mutableStateOf("All") }
+    val filters = listOf("All", "Active", "Environment", "Live tracking", "Schedule & orders", "Device")
+
+    val filtered = remember(logs, selectedFilter) {
+        when (selectedFilter) {
+            "All" -> logs
+            "Active" -> logs.filter { it.active }
+            else -> logs.filter { entry ->
+                FeatureModule.fromKey(entry.moduleKey)?.category?.label == selectedFilter
+            }
+        }
+    }
+
+    val activeCount = logs.count { it.active }
+    val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
+    val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val cardBackground = glanceCardBackground()
+
+    LazyColumn(
+        state = listState,
+        modifier = Modifier
+            .fillMaxSize()
+            .background(glancePageBackground()),
+        contentPadding = PaddingValues(
+            start = 18.dp,
+            end = 18.dp,
+            top = statusTop + 6.dp,
+            bottom = navBottom + 116.dp
+        ),
+        verticalArrangement = Arrangement.spacedBy(3.dp)
+    ) {
+        item(key = "header") {
+            ExpressiveScreenHeader(title = "Activity")
+        }
+
+        // PaySwitch-style Activity Summary Hero Card
+        item(key = "summary_card") {
+            Surface(
+                shape = RoundedCornerShape(32.dp),
+                color = cardBackground,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 20.dp, vertical = 22.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Text(
+                        text = "Live Updates Log",
+                        style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = "${logs.size} Posted",
+                        style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
+                        color = MaterialTheme.colorScheme.primary
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = buildString {
+                            append("$activeCount active now")
+                            if (readiness.advancedProtectionEnabled) append(" · Advanced Protection compatible")
+                        },
+                        style = MaterialTheme.typography.bodySmall,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Surface(
+                            shape = CircleShape,
+                            color = MaterialTheme.colorScheme.primaryContainer
+                        ) {
+                            Text(
+                                text = if (readiness.promotedLiveUpdatesAllowed) "Promoted ON" else "Promoted OFF",
+                                style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
+                                color = MaterialTheme.colorScheme.onPrimaryContainer,
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp)
+                            )
+                        }
+                        if (logs.isNotEmpty()) {
+                            Surface(
+                                shape = CircleShape,
+                                color = MaterialTheme.colorScheme.secondaryContainer,
+                                onClick = onClearLogs
+                            ) {
+                                Row(
+                                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp),
+                                    verticalAlignment = Alignment.CenterVertically
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Clear",
+                                        tint = MaterialTheme.colorScheme.onSecondaryContainer,
+                                        modifier = Modifier.height(16.dp)
+                                    )
+                                    Spacer(Modifier.width(4.dp))
+                                    Text(
+                                        text = "Clear",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        color = MaterialTheme.colorScheme.onSecondaryContainer
+                                    )
+                                }
+                            }
+                        }
+                    }
+                }
+            }
+        }
+
+        // PaySwitch-style tertiaryFixed "+ Test" pill + filter chips row
+        item(key = "filter_row") {
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(top = 14.dp, bottom = 6.dp)
+                    .horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.tertiaryFixed,
+                    onClick = onOpenTestParser
+                ) {
+                    Row(
+                        modifier = Modifier.padding(horizontal = 16.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.Add,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.onTertiaryFixed,
+                            modifier = Modifier.height(18.dp)
+                        )
+                        Spacer(Modifier.width(4.dp))
+                        Text(
+                            text = "Test parser",
+                            style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
+                            color = MaterialTheme.colorScheme.onTertiaryFixed
+                        )
+                    }
+                }
+
+                filters.forEach { label ->
+                    val selected = selectedFilter == label
+                    FilterChip(
+                        selected = selected,
+                        onClick = { selectedFilter = label },
+                        label = { Text(label) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = FilterChipDefaults.filterChipColors(
+                            selectedContainerColor = MaterialTheme.colorScheme.tertiaryFixed,
+                            selectedLabelColor = MaterialTheme.colorScheme.onTertiaryFixed
+                        )
+                    )
+                }
+            }
+        }
+
+        item(key = "section_recent") {
+            ExpressiveSectionLabel("Recent")
+        }
+
+        if (filtered.isEmpty()) {
+            item(key = "empty") {
+                ExpressiveGroupedRow(
+                    position = GroupPosition.SINGLE,
+                    title = "No Live Updates yet",
+                    subtitle = "Enable a module on Home or tap here to fire a test Live Update.",
+                    icon = Icons.Rounded.NotificationsActive,
+                    useTertiaryBadge = true,
+                    onClick = onSendQuickTest
+                )
+            }
+        } else {
+            val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
+            items(filtered.size, key = { "log_${filtered[it].id}" }) { idx ->
+                val item = filtered[idx]
+                val mod = FeatureModule.fromKey(item.moduleKey)
+                val timeStr = fmt.format(Date(item.timestampMs))
+                ExpressiveGroupedRow(
+                    position = groupPositionFor(idx, filtered.size),
+                    title = item.title,
+                    subtitle = "${item.sourceApp} · ${item.templateType} · $timeStr\n${item.body}",
+                    icon = mod?.let { moduleIcon(it) } ?: Icons.Rounded.NotificationsActive,
+                    useTertiaryBadge = idx % 2 == 1,
+                    badgeText = if (item.active) "LIVE" else item.chipText.takeIf { it.isNotBlank() }
+                )
+            }
+        }
+    }
+}

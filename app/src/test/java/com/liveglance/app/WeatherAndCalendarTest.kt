@@ -1,0 +1,126 @@
+package com.liveglance.app
+
+import com.liveglance.app.core.data.FeatureModule
+import com.liveglance.app.core.liveupdate.LiveMetricItem
+import com.liveglance.app.core.liveupdate.LiveMetricValue
+import com.liveglance.app.core.liveupdate.LiveUpdateRequest
+import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
+import com.liveglance.app.core.liveupdate.LiveUpdateValidator
+import com.liveglance.app.engine.calendar.CalendarEngine
+import com.liveglance.app.engine.weather.CurrentAirQuality
+import com.liveglance.app.engine.weather.CurrentWeather
+import com.liveglance.app.engine.weather.DailyWeather
+import com.liveglance.app.engine.weather.Minutely15Data
+import com.liveglance.app.engine.weather.OpenMeteoAirQualityResponse
+import com.liveglance.app.engine.weather.OpenMeteoForecastResponse
+import com.liveglance.app.engine.weather.SmartWeatherDecision
+import com.liveglance.app.engine.weather.WeatherApiAlertItem
+import com.liveglance.app.engine.weather.WeatherEvaluator
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Test
+
+class WeatherAndCalendarTest {
+
+    @Test
+    fun smartWeatherDetectsIncomingRainAndActiveRain() {
+        val incomingForecast = OpenMeteoForecastResponse(
+            current = CurrentWeather(temperature2m = 18.0, apparentTemperature = 17.0, precipitation = 0.0),
+            minutely15 = Minutely15Data(precipitation = listOf(0.0, 0.0, 1.4, 2.0, 0.8, 0.0))
+        )
+        val decision = WeatherEvaluator.evaluateSmartWeather(incomingForecast, useFahrenheit = false, localHour = 14, dateKey = "2026-12-07")
+        assertTrue(decision is SmartWeatherDecision.RainIncoming)
+        val rainIn = decision as SmartWeatherDecision.RainIncoming
+        assertEquals(30, rainIn.startsInMinutes)
+        assertEquals(45, rainIn.durationMinutes)
+
+        val activeForecast = OpenMeteoForecastResponse(
+            current = CurrentWeather(temperature2m = 16.0, precipitation = 1.2),
+            minutely15 = Minutely15Data(precipitation = listOf(1.2, 0.9, 0.0, 0.0))
+        )
+        val activeDecision = WeatherEvaluator.evaluateSmartWeather(activeForecast, useFahrenheit = false, localHour = 14, dateKey = "2026-12-07")
+        assertTrue(activeDecision is SmartWeatherDecision.RainActive)
+    }
+
+    @Test
+    fun smartWeatherStaysQuietMiddayWhenDry() {
+        val dry = OpenMeteoForecastResponse(
+            current = CurrentWeather(temperature2m = 22.0, apparentTemperature = 22.0, precipitation = 0.0),
+            minutely15 = Minutely15Data(precipitation = listOf(0.0, 0.0, 0.0, 0.0)),
+            daily = DailyWeather(tempMax = listOf(24.0, 23.0), tempMin = listOf(14.0, 13.0), precipProbMax = listOf(5, 10))
+        )
+        assertEquals(
+            SmartWeatherDecision.None,
+            WeatherEvaluator.evaluateSmartWeather(dry, useFahrenheit = false, localHour = 13, dateKey = "2026-12-07")
+        )
+        val morning = WeatherEvaluator.evaluateSmartWeather(dry, useFahrenheit = false, localHour = 8, dateKey = "2026-12-07")
+        assertTrue(morning is SmartWeatherDecision.DailyBrief && !morning.isEveningTomorrow)
+        val evening = WeatherEvaluator.evaluateSmartWeather(dry, useFahrenheit = true, localHour = 21, dateKey = "2026-12-07")
+        assertTrue(evening is SmartWeatherDecision.DailyBrief && evening.isEveningTomorrow && evening.unit == "°F")
+    }
+
+    @Test
+    fun aqiHysteresisPreventsFlickering() {
+        val aq = OpenMeteoAirQualityResponse(CurrentAirQuality(usAqi = 92, pm25 = 35.0, pm10 = 60.0))
+        assertFalse(WeatherEvaluator.evaluateAirQuality(aq, threshold = 100, currentlyAlerting = false).shouldAlert)
+        assertTrue(WeatherEvaluator.evaluateAirQuality(aq, threshold = 100, currentlyAlerting = true).shouldAlert)
+
+        val recovered = OpenMeteoAirQualityResponse(CurrentAirQuality(usAqi = 80))
+        assertFalse(WeatherEvaluator.evaluateAirQuality(recovered, threshold = 100, currentlyAlerting = true).shouldAlert)
+    }
+
+    @Test
+    fun severeWeatherPrefersCapAlertAndFallsBackToWmo() {
+        val calm = OpenMeteoForecastResponse(CurrentWeather(temperature2m = 22.0, weatherCode = 1))
+        assertNull(WeatherEvaluator.evaluateSevereWeather(calm))
+
+        val cap = WeatherEvaluator.evaluateSevereWeather(
+            calm,
+            officialAlerts = listOf(WeatherApiAlertItem(headline = "Sandstorm Warning", event = "Dust Storm", desc = "Low visibility"))
+        )
+        assertEquals("Dust", cap?.chipLabel)
+
+        val storm = OpenMeteoForecastResponse(CurrentWeather(temperature2m = 20.0, weatherCode = 95))
+        assertEquals("Storm", WeatherEvaluator.evaluateSevereWeather(storm)?.chipLabel)
+
+        val heat = OpenMeteoForecastResponse(CurrentWeather(temperature2m = 42.5, weatherCode = 0))
+        assertEquals("Heat", WeatherEvaluator.evaluateSevereWeather(heat)?.chipLabel)
+    }
+
+    @Test
+    fun calendarExtractsMeetingLinksAndFlights() {
+        val url = CalendarEngine.extractMeetingUrl("", "Join us at https://meet.google.com/abc-defg-hij.")
+        assertEquals("https://meet.google.com/abc-defg-hij", url)
+
+        val flight = CalendarEngine.detectFlightFromEvent("Flight MS 777 to London", "CAI -> LHR", "EgyptAir booking")
+        assertNotNull(flight)
+        assertEquals("MS777", flight!!.flightNumber)
+        assertEquals("CAI", flight.origin)
+        assertEquals("LHR", flight.destination)
+
+        assertNull(CalendarEngine.detectFlightFromEvent("Dentist appointment", "Downtown", "Room MS 102"))
+    }
+
+    @Test
+    fun validatorEnforcesChipAndMetricLimits() {
+        assertEquals("1234567", LiveUpdateValidator.sanitizeChipText("1234567890"))
+        assertEquals("1234567890", LiveUpdateValidator.sanitizeMetricLabel("123456789012345"))
+
+        val invalid = LiveUpdateRequest(
+            module = FeatureModule.WEATHER,
+            title = "",
+            template = LiveUpdateTemplate.Metric(emptyList(), criticalIndex = 0)
+        )
+        assertTrue(LiveUpdateValidator.validate(invalid).size >= 2)
+
+        val valid = LiveUpdateRequest(
+            module = FeatureModule.WEATHER,
+            title = "Weather",
+            template = LiveUpdateTemplate.Metric(listOf(LiveMetricItem("Temp", LiveMetricValue.IntVal(16, "°C"))))
+        )
+        assertTrue(LiveUpdateValidator.validate(valid).isEmpty())
+    }
+}

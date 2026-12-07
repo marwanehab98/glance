@@ -1,0 +1,118 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- Live Updates & standard notifications -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.POST_PROMOTED_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.QUERY_ADVANCED_PROTECTION_MODE" />
+
+    <!-- Network (HTTPS-only enforced via networkSecurityConfig) -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+
+    <!-- #1 Weather, #6 Air quality, #7 Severe alerts (coarse location only) -->
+    <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" />
+    <uses-permission android:name="android.permission.ACCESS_BACKGROUND_LOCATION" />
+
+    <!-- #9 Upcoming & #16 Travel calendar detector -->
+    <uses-permission android:name="android.permission.READ_CALENDAR" />
+
+    <!-- #21 Connected Bluetooth devices -->
+    <uses-permission android:name="android.permission.BLUETOOTH_CONNECT" />
+
+    <!-- Exact alarm triggers for #9 Upcoming, #16 Travel, #17 Bedtime -->
+    <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" />
+    <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED" />
+
+    <!-- Short-lived foreground services for live sports matches & standalone device monitor -->
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_DATA_SYNC" />
+    <uses-permission android:name="android.permission.FOREGROUND_SERVICE_CONNECTED_DEVICE" />
+
+    <!-- Query installed launcher apps for user app picker (#11/#12) -->
+    <queries>
+        <intent>
+            <action android:name="android.intent.action.MAIN" />
+            <category android:name="android.intent.category.LAUNCHER" />
+        </intent>
+    </queries>
+
+    <application
+        android:name=".LiveGlanceApp"
+        android:dataExtractionRules="@xml/data_extraction_rules"
+        android:enableOnBackInvokedCallback="true"
+        android:icon="@mipmap/ic_launcher"
+        android:label="@string/app_name"
+        android:networkSecurityConfig="@xml/network_security_config"
+        android:roundIcon="@mipmap/ic_launcher_round"
+        android:supportsRtl="true"
+        android:theme="@style/Theme.LiveGlance"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTop"
+            android:theme="@style/Theme.LiveGlance">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+        </activity>
+
+        <!-- Opt-in NotificationListenerService for #11 Food, #12 Packages & optional mirroring -->
+        <service
+            android:name=".engine.listener.LiveGlanceNotificationListener"
+            android:exported="true"
+            android:label="@string/notification_listener_label"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Standalone device event monitor for #24 Flashlight & #21 Bluetooth (works without Notification Access) -->
+        <service
+            android:name=".engine.device.DeviceMonitorService"
+            android:exported="false"
+            android:foregroundServiceType="connectedDevice" />
+
+        <!-- Short-lived live sports match polling service (active only during user-selected matches) -->
+        <service
+            android:name=".engine.sports.LiveMatchService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
+
+        <!-- Live Update notification action buttons (Dismiss, Refresh, Torch Off/Dim) -->
+        <receiver
+            android:name=".core.liveupdate.LiveUpdateActionReceiver"
+            android:exported="false" />
+
+        <!-- Exact AlarmManager triggers for #9 Upcoming, #16 Travel, #17 Bedtime -->
+        <receiver
+            android:name=".engine.calendar.ScheduleAlarmReceiver"
+            android:exported="false" />
+
+        <!-- Boot / package update rescheduler -->
+        <receiver
+            android:name=".engine.BootRescheduleReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.intent.action.BOOT_COMPLETED" />
+                <action android:name="android.intent.action.MY_PACKAGE_REPLACED" />
+            </intent-filter>
+        </receiver>
+
+        <!-- Static Bluetooth connect/disconnect receiver for #21 Connected devices -->
+        <receiver
+            android:name=".engine.device.BluetoothConnectionReceiver"
+            android:exported="true">
+            <intent-filter>
+                <action android:name="android.bluetooth.device.action.ACL_CONNECTED" />
+                <action android:name="android.bluetooth.device.action.ACL_DISCONNECTED" />
+                <action android:name="android.bluetooth.headset.profile.action.CONNECTION_STATE_CHANGED" />
+            </intent-filter>
+        </receiver>
+
+    </application>
+</manifest>

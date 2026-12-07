@@ -1,0 +1,64 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:aapt="http://schemas.android.com/aapt"
+    android:width="108dp"
+    android:height="108dp"
+    android:viewportWidth="108"
+    android:viewportHeight="108">
+
+    <!-- Lower-right Indigo Live Update card -->
+    <path android:pathData="M46,45H69A10,10 0 0,1 79,55V66A10,10 0 0,1 69,76H46A10,10 0 0,1 36,66V55A10,10 0 0,1 46,45Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="79"
+                android:endY="76"
+                android:startX="36"
+                android:startY="45"
+                android:type="linear">
+                <item android:color="#FF3568F4" android:offset="0.0" />
+                <item android:color="#FF1A3BA8" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Upper-left luminous Google Blue live status pill -->
+    <path android:pathData="M41,31H58A12,12 0 0,1 70,43A12,12 0 0,1 58,55H41A12,12 0 0,1 29,43A12,12 0 0,1 41,31Z">
+        <aapt:attr name="android:fillColor">
+            <gradient
+                android:endX="70"
+                android:endY="55"
+                android:startX="29"
+                android:startY="31"
+                android:type="linear">
+                <item android:color="#FF76BEFF" android:offset="0.0" />
+                <item android:color="#FF4285F4" android:offset="0.50" />
+                <item android:color="#FF2960F5" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Signature Google tonal overlap clipped cleanly to the live pill -->
+    <group>
+        <clip-path android:pathData="M41,31H58A12,12 0 0,1 70,43A12,12 0 0,1 58,55H41A12,12 0 0,1 29,43A12,12 0 0,1 41,31Z" />
+        <path
+            android:fillColor="#FF16328E"
+            android:pathData="M46,45H69A10,10 0 0,1 79,55V66A10,10 0 0,1 69,76H46A10,10 0 0,1 36,66V55A10,10 0 0,1 46,45Z" />
+    </group>
+
+    <!-- Soft white live pulse halo + crisp core dot inside the upper pill -->
+    <path
+        android:fillColor="#52FFFFFF"
+        android:pathData="M41,36.8A6.2,6.2 0 1,0 41,49.2A6.2,6.2 0 1,0 41,36.8Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M41,39.4A3.6,3.6 0 1,0 41,46.6A3.6,3.6 0 1,0 41,39.4Z" />
+
+    <!-- Two-tone live progress bar track & active fill inside the lower card -->
+    <path
+        android:fillColor="#7388B4FF"
+        android:pathData="M46.5,61.5H67.5A2.5,2.5 0 0,1 70,64A2.5,2.5 0 0,1 67.5,66.5H46.5A2.5,2.5 0 0,1 44,64A2.5,2.5 0 0,1 46.5,61.5Z" />
+    <path
+        android:fillColor="#FFFFFFFF"
+        android:pathData="M46.5,61.5H57.5A2.5,2.5 0 0,1 60,64A2.5,2.5 0 0,1 57.5,66.5H46.5A2.5,2.5 0 0,1 44,64A2.5,2.5 0 0,1 46.5,61.5Z" />
+
+</vector>

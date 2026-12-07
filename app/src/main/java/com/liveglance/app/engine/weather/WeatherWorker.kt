@@ -1,0 +1,299 @@
+package com.liveglance.app.engine.weather
+
+import android.Manifest
+import android.annotation.SuppressLint
+import android.content.Context
+import android.content.pm.PackageManager
+import androidx.core.content.ContextCompat
+import androidx.work.CoroutineWorker
+import androidx.work.WorkerParameters
+import com.google.android.gms.location.LocationServices
+import com.liveglance.app.core.data.AppDatabase
+import com.liveglance.app.core.data.FeatureModule
+import com.liveglance.app.core.data.PreferencesStore
+import com.liveglance.app.core.liveupdate.LiveMetricItem
+import com.liveglance.app.core.liveupdate.LiveMetricValue
+import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
+import com.liveglance.app.core.liveupdate.LiveUpdateRequest
+import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
+import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
+import com.liveglance.app.core.network.HttpClient
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import java.time.LocalDate
+import java.time.LocalTime
+import kotlin.coroutines.resume
+
+class WeatherWorker(
+    appContext: Context,
+    params: WorkerParameters
+) : CoroutineWorker(appContext, params) {
+
+    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+        val prefsStore = PreferencesStore(applicationContext)
+        val settings = prefsStore.currentSettings()
+        val anyEnvEnabled = settings.isEnabled(FeatureModule.WEATHER) ||
+            settings.isEnabled(FeatureModule.AIR_QUALITY) ||
+            settings.isEnabled(FeatureModule.SEVERE_ALERTS)
+        if (!anyEnvEnabled) return@withContext Result.success()
+
+        val coords = resolveCoordinates(prefsStore, settings.lastLat, settings.lastLon)
+            ?: return@withContext Result.success()
+
+        val baseForecastUrl = inputData.getString(KEY_FORECAST_BASE_URL)
+            ?: "https://api.open-meteo.com"
+        val baseAqiUrl = inputData.getString(KEY_AQI_BASE_URL)
+            ?: "https://air-quality-api.open-meteo.com"
+        val baseWeatherApiUrl = inputData.getString(KEY_WEATHERAPI_BASE_URL)
+            ?: "https://api.weatherapi.com"
+
+        val publisher = LiveUpdatePublisher(applicationContext, AppDatabase.getInstance(applicationContext))
+
+        val forecast = fetchForecast(HttpClient.okHttp, baseForecastUrl, coords.first, coords.second)
+        if (forecast != null) {
+            if (settings.isEnabled(FeatureModule.WEATHER)) {
+                handleSmartWeather(publisher, forecast, settings.useFahrenheit)
+            }
+            if (settings.isEnabled(FeatureModule.SEVERE_ALERTS)) {
+                val officialAlerts = if (settings.weatherApiKey.isNotBlank()) {
+                    fetchWeatherApiAlerts(
+                        HttpClient.okHttp,
+                        baseWeatherApiUrl,
+                        settings.weatherApiKey,
+                        coords.first,
+                        coords.second
+                    )
+                } else {
+                    emptyList()
+                }
+                handleSevereAlerts(publisher, forecast, officialAlerts, settings.useFahrenheit)
+            }
+        }
+
+        if (settings.isEnabled(FeatureModule.AIR_QUALITY)) {
+            val aq = fetchAirQuality(HttpClient.okHttp, baseAqiUrl, coords.first, coords.second)
+            if (aq != null) {
+                val decision = WeatherEvaluator.evaluateAirQuality(
+                    aq = aq,
+                    threshold = settings.aqiThreshold,
+                    currentlyAlerting = false
+                )
+                if (decision.shouldAlert) {
+                    publisher.publish(
+                        LiveUpdateRequest(
+                            module = FeatureModule.AIR_QUALITY,
+                            dedupKey = "aqi_${LocalDate.now()}_${decision.usAqi / 25}",
+                            title = "Air quality · ${decision.severityLabel}",
+                            shortChipText = "AQI ${decision.usAqi}".take(7),
+                            template = LiveUpdateTemplate.Metric(
+                                metrics = listOf(
+                                    LiveMetricItem("US AQI", LiveMetricValue.IntVal(decision.usAqi)),
+                                    LiveMetricItem("PM2.5", LiveMetricValue.IntVal(decision.pm25, "µg")),
+                                    LiveMetricItem("PM10", LiveMetricValue.IntVal(decision.pm10, "µg"))
+                                ),
+                                criticalIndex = 0
+                            )
+                        )
+                    )
+                } else {
+                    publisher.cancelModule(FeatureModule.AIR_QUALITY)
+                }
+            }
+        }
+
+        Result.success()
+    }
+
+    private suspend fun handleSmartWeather(
+        publisher: LiveUpdatePublisher,
+        forecast: OpenMeteoForecastResponse,
+        useFahrenheit: Boolean
+    ) {
+        val nowHour = inputData.getInt(KEY_OVERRIDE_HOUR, LocalTime.now().hour)
+        val dateKey = LocalDate.now().toString()
+        when (val decision = WeatherEvaluator.evaluateSmartWeather(forecast, useFahrenheit, nowHour, dateKey)) {
+            is SmartWeatherDecision.None -> {
+                publisher.cancelModule(FeatureModule.WEATHER)
+            }
+            is SmartWeatherDecision.RainIncoming -> {
+                val targetMs = System.currentTimeMillis() + decision.startsInMinutes * 60_000L
+                publisher.publish(
+                    LiveUpdateRequest(
+                        module = FeatureModule.WEATHER,
+                        dedupKey = "rain_in_${dateKey}_${nowHour}",
+                        title = "Rain starting in ${decision.startsInMinutes} min",
+                        shortChipText = "${decision.startsInMinutes}m",
+                        whenEpochMs = targetMs,
+                        template = LiveUpdateTemplate.Metric(
+                            metrics = listOf(
+                                LiveMetricItem("Starts", LiveMetricValue.CountdownVal(targetMs)),
+                                LiveMetricItem("Lasts", LiveMetricValue.IntVal(decision.durationMinutes, "m")),
+                                LiveMetricItem("Temp", LiveMetricValue.IntVal(decision.currentTemp, decision.unit))
+                            ),
+                            criticalIndex = 0
+                        )
+                    )
+                )
+            }
+            is SmartWeatherDecision.RainActive -> {
+                publisher.publish(
+                    LiveUpdateRequest(
+                        module = FeatureModule.WEATHER,
+                        dedupKey = "rain_active_${dateKey}_${nowHour}",
+                        title = "Rain ending in ~${decision.endsInMinutes} min",
+                        shortChipText = "${decision.currentTemp}${decision.unit}",
+                        template = LiveUpdateTemplate.Progress(
+                            body = "Currently ${decision.currentTemp}${decision.unit} · Rain expected to clear in ${decision.endsInMinutes} min",
+                            progress = decision.progressPercent,
+                            segments = listOf(
+                                ProgressSegmentSpec(50, 0xFF2979FF.toInt()),
+                                ProgressSegmentSpec(50, 0xFF64B5F6.toInt())
+                            )
+                        )
+                    )
+                )
+            }
+            is SmartWeatherDecision.DailyBrief -> {
+                val metrics = if (decision.isEveningTomorrow) {
+                    listOf(
+                        LiveMetricItem("High", LiveMetricValue.IntVal(decision.currentOrHigh, decision.unit)),
+                        LiveMetricItem("Low", LiveMetricValue.IntVal(decision.feelsOrLow, decision.unit)),
+                        LiveMetricItem("Rain", LiveMetricValue.IntVal(decision.precipProb, "%"))
+                    )
+                } else {
+                    listOf(
+                        LiveMetricItem("Now", LiveMetricValue.IntVal(decision.currentOrHigh, decision.unit)),
+                        LiveMetricItem("Feels", LiveMetricValue.IntVal(decision.feelsOrLow, decision.unit)),
+                        LiveMetricItem("Rain", LiveMetricValue.IntVal(decision.precipProb, "%"))
+                    )
+                }
+                publisher.publish(
+                    LiveUpdateRequest(
+                        module = FeatureModule.WEATHER,
+                        dedupKey = decision.dateKey,
+                        title = decision.headline,
+                        shortChipText = "${decision.currentOrHigh}${decision.unit}",
+                        template = LiveUpdateTemplate.Metric(metrics = metrics, criticalIndex = 0),
+                        dismissCooldownMs = 8 * 60 * 60 * 1000L
+                    )
+                )
+            }
+        }
+    }
+
+    private suspend fun handleSevereAlerts(
+        publisher: LiveUpdatePublisher,
+        forecast: OpenMeteoForecastResponse,
+        officialAlerts: List<WeatherApiAlertItem>,
+        useFahrenheit: Boolean
+    ) {
+        val alert = WeatherEvaluator.evaluateSevereWeather(forecast, officialAlerts, useFahrenheit)
+        if (alert != null) {
+            publisher.publish(
+                LiveUpdateRequest(
+                    module = FeatureModule.SEVERE_ALERTS,
+                    dedupKey = alert.dedupKey,
+                    title = alert.title,
+                    shortChipText = alert.chipLabel,
+                    template = LiveUpdateTemplate.BigText(
+                        summary = alert.description.take(90),
+                        expandedText = alert.description
+                    ),
+                    dismissCooldownMs = 4 * 60 * 60 * 1000L
+                )
+            )
+        } else {
+            publisher.cancelModule(FeatureModule.SEVERE_ALERTS)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private suspend fun resolveCoordinates(
+        prefsStore: PreferencesStore,
+        savedLat: Double?,
+        savedLon: Double?
+    ): Pair<Double, Double>? {
+        val hasPerm = ContextCompat.checkSelfPermission(
+            applicationContext,
+            Manifest.permission.ACCESS_COARSE_LOCATION
+        ) == PackageManager.PERMISSION_GRANTED
+
+        if (hasPerm) {
+            val fresh = runCatching {
+                val client = LocationServices.getFusedLocationProviderClient(applicationContext)
+                suspendCancellableCoroutine<Pair<Double, Double>?> { cont ->
+                    client.lastLocation
+                        .addOnSuccessListener { loc ->
+                            if (cont.isActive) cont.resume(loc?.let { it.latitude to it.longitude })
+                        }
+                        .addOnFailureListener {
+                            if (cont.isActive) cont.resume(null)
+                        }
+                }
+            }.getOrNull()
+
+            if (fresh != null) {
+                prefsStore.saveLastLocation(fresh.first, fresh.second)
+                return fresh
+            }
+        }
+        return if (savedLat != null && savedLon != null) savedLat to savedLon else null
+    }
+
+    companion object {
+        const val KEY_FORECAST_BASE_URL = "forecast_base_url"
+        const val KEY_AQI_BASE_URL = "aqi_base_url"
+        const val KEY_WEATHERAPI_BASE_URL = "weatherapi_base_url"
+        const val KEY_OVERRIDE_HOUR = "override_hour"
+
+        fun fetchForecast(
+            client: OkHttpClient,
+            baseUrl: String,
+            lat: Double,
+            lon: Double
+        ): OpenMeteoForecastResponse? = runCatching {
+            val url = "$baseUrl/v1/forecast?latitude=$lat&longitude=$lon" +
+                "&current=temperature_2m,apparent_temperature,weather_code,wind_gusts_10m,precipitation" +
+                "&minutely_15=precipitation" +
+                "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code" +
+                "&timezone=auto&forecast_days=2"
+            client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body.string()
+                HttpClient.json.decodeFromString<OpenMeteoForecastResponse>(body)
+            }
+        }.getOrNull()
+
+        fun fetchAirQuality(
+            client: OkHttpClient,
+            baseUrl: String,
+            lat: Double,
+            lon: Double
+        ): OpenMeteoAirQualityResponse? = runCatching {
+            val url = "$baseUrl/v1/air-quality?latitude=$lat&longitude=$lon&current=us_aqi,european_aqi,pm2_5,pm10,dust"
+            client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return null
+                val body = resp.body.string()
+                HttpClient.json.decodeFromString<OpenMeteoAirQualityResponse>(body)
+            }
+        }.getOrNull()
+
+        fun fetchWeatherApiAlerts(
+            client: OkHttpClient,
+            baseUrl: String,
+            apiKey: String,
+            lat: Double,
+            lon: Double
+        ): List<WeatherApiAlertItem> = runCatching {
+            val url = "$baseUrl/v1/forecast.json?key=$apiKey&q=$lat,$lon&days=1&alerts=yes&aqi=no"
+            client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) return emptyList()
+                val body = resp.body.string()
+                HttpClient.json.decodeFromString<WeatherApiAlertsResponse>(body).alerts?.alert.orEmpty()
+            }
+        }.getOrDefault(emptyList())
+    }
+}
