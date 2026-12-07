@@ -49,12 +49,14 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.liveglance.app.core.data.AppSettings
+import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.liveupdate.SystemReadiness
 import com.liveglance.app.ui.components.ExpressiveGroupedRow
 import com.liveglance.app.ui.components.ExpressiveScreenHeader
 import com.liveglance.app.ui.components.ExpressiveSectionLabel
 import com.liveglance.app.ui.components.ExpressiveSwitch
 import com.liveglance.app.ui.components.GroupPosition
+import com.liveglance.app.ui.components.groupPositionFor
 import com.liveglance.app.ui.theme.glancePageBackground
 
 @Composable
@@ -68,6 +70,7 @@ fun SettingsScreen(
     onRequestLocation: () -> Unit,
     onRequestBluetooth: () -> Unit,
     onOpenExactAlarmSettings: () -> Unit,
+    onToggleDismissOriginal: (FeatureModule, Boolean) -> Unit,
     onToggleFahrenheit: (Boolean) -> Unit,
     onSetAqiThreshold: (Int) -> Unit,
     onSetFinanceThreshold: (Double) -> Unit,
@@ -350,7 +353,30 @@ fun SettingsScreen(
             )
         }
 
-        // Group 4: Optional API Keys
+        // Group 4: Dismiss Original Notifications (per listener-dependent feature)
+        item { ExpressiveSectionLabel("Dismiss original notifications") }
+
+        val dismissModules = FeatureModule.listenerDependentModules
+        items(dismissModules.size, key = { "dismiss_orig_${dismissModules[it].key}" }) { idx ->
+            val module = dismissModules[idx]
+            val dismissEnabled = settings.shouldDismissOriginal(module)
+            ExpressiveGroupedRow(
+                position = groupPositionFor(idx, dismissModules.size),
+                title = module.title,
+                subtitle = module.dismissOriginalSubtitle ?: "Dismiss source notification after promotion",
+                icon = moduleIcon(module),
+                useTertiaryBadge = idx % 2 == 1,
+                onClick = { onToggleDismissOriginal(module, !dismissEnabled) },
+                trailing = {
+                    ExpressiveSwitch(
+                        checked = dismissEnabled,
+                        onCheckedChange = { onToggleDismissOriginal(module, it) }
+                    )
+                }
+            )
+        }
+
+        // Group 5: Optional API Keys
         item { ExpressiveSectionLabel("Optional API keys") }
 
         item {

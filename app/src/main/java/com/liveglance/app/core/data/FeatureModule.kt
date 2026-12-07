@@ -18,7 +18,8 @@ enum class FeatureModule(
     val channelId: String,
     val channelName: String,
     val baseNotificationId: Int,
-    @param:DrawableRes val notifIconRes: Int
+    @param:DrawableRes val notifIconRes: Int,
+    val dismissOriginalSubtitle: String? = null
 ) {
     WEATHER(
         key = "weather",
@@ -48,7 +49,8 @@ enum class FeatureModule(
         channelId = "live_alerts",
         channelName = "Severe Weather Alerts",
         baseNotificationId = 1007,
-        notifIconRes = R.drawable.ic_notif_alert
+        notifIconRes = R.drawable.ic_notif_alert,
+        dismissOriginalSubtitle = "Dismiss mirrored Pixel Weather severe alerts"
     ),
     SPORTS(
         key = "sports",
@@ -78,7 +80,8 @@ enum class FeatureModule(
         channelId = "live_travel",
         channelName = "Travel Live Updates",
         baseNotificationId = 1016,
-        notifIconRes = R.drawable.ic_notif_flight
+        notifIconRes = R.drawable.ic_notif_flight,
+        dismissOriginalSubtitle = "Dismiss watched airline gate & delay alerts"
     ),
     UPCOMING(
         key = "upcoming",
@@ -88,7 +91,8 @@ enum class FeatureModule(
         channelId = "live_upcoming",
         channelName = "Upcoming Events Live Updates",
         baseNotificationId = 1009,
-        notifIconRes = R.drawable.ic_notif_calendar
+        notifIconRes = R.drawable.ic_notif_calendar,
+        dismissOriginalSubtitle = "Dismiss mirrored Tasks & Calendar reminders"
     ),
     FOOD_ORDERS(
         key = "food_orders",
@@ -98,7 +102,8 @@ enum class FeatureModule(
         channelId = "live_food",
         channelName = "Food Order Live Updates",
         baseNotificationId = 1011,
-        notifIconRes = R.drawable.ic_notif_food
+        notifIconRes = R.drawable.ic_notif_food,
+        dismissOriginalSubtitle = "Dismiss watched delivery app alerts after promotion"
     ),
     PACKAGE_DELIVERY(
         key = "package_delivery",
@@ -108,7 +113,8 @@ enum class FeatureModule(
         channelId = "live_packages",
         channelName = "Package Delivery Live Updates",
         baseNotificationId = 1012,
-        notifIconRes = R.drawable.ic_notif_package
+        notifIconRes = R.drawable.ic_notif_package,
+        dismissOriginalSubtitle = "Dismiss watched courier alerts after promotion"
     ),
     BEDTIME(
         key = "bedtime",
@@ -118,7 +124,8 @@ enum class FeatureModule(
         channelId = "live_bedtime",
         channelName = "Bedtime Live Updates",
         baseNotificationId = 1017,
-        notifIconRes = R.drawable.ic_notif_bedtime
+        notifIconRes = R.drawable.ic_notif_bedtime,
+        dismissOriginalSubtitle = "Dismiss Google Clock bedtime reminders"
     ),
     CONNECTED_DEVICES(
         key = "connected_devices",
@@ -128,7 +135,8 @@ enum class FeatureModule(
         channelId = "live_bluetooth",
         channelName = "Connected Devices Live Updates",
         baseNotificationId = 1021,
-        notifIconRes = R.drawable.ic_notif_bluetooth
+        notifIconRes = R.drawable.ic_notif_bluetooth,
+        dismissOriginalSubtitle = "Dismiss companion earbud battery alerts"
     ),
     FLASHLIGHT(
         key = "flashlight",
@@ -141,7 +149,20 @@ enum class FeatureModule(
         notifIconRes = R.drawable.ic_notif_flashlight
     );
 
+    val usesNotificationListener: Boolean
+        get() = dismissOriginalSubtitle != null
+
     companion object {
+        val listenerDependentModules: List<FeatureModule> = listOf(
+            FOOD_ORDERS,
+            PACKAGE_DELIVERY,
+            TRAVEL,
+            BEDTIME,
+            SEVERE_ALERTS,
+            UPCOMING,
+            CONNECTED_DEVICES
+        )
+
         fun fromKey(key: String): FeatureModule? = entries.find { it.key == key }
     }
 }

@@ -109,6 +109,7 @@ class ComposeUiRobolectricTest {
                     onRequestLocation = {},
                     onRequestBluetooth = {},
                     onOpenExactAlarmSettings = {},
+                    onToggleDismissOriginal = { _, _ -> },
                     onToggleFahrenheit = {},
                     onSetAqiThreshold = {},
                     onSetFinanceThreshold = {},

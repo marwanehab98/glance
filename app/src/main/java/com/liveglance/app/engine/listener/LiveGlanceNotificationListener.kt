@@ -6,6 +6,7 @@ import android.os.Build
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.liveglance.app.core.data.AppDatabase
+import com.liveglance.app.core.data.AppSettings
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.liveupdate.LiveMetricItem
@@ -43,6 +44,17 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         super.onDestroy()
     }
 
+    private fun dismissOriginalIfEnabled(
+        prefs: AppSettings,
+        module: FeatureModule,
+        sbn: StatusBarNotification,
+        published: Boolean
+    ) {
+        if (!published || !prefs.shouldDismissOriginal(module)) return
+        if (!sbn.isClearable) return
+        runCatching { cancelNotification(sbn.key) }
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
         if (sbn.packageName == packageName) return
         val notif = sbn.notification ?: return
@@ -78,15 +90,18 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             if (watched != null) {
                 when (watched.category) {
                     "FOOD" -> if (prefs.isEnabled(FeatureModule.FOOD_ORDERS)) {
-                        handleFoodOrder(publisher, sbn, watched.appName, title, body)
+                        val posted = handleFoodOrder(publisher, sbn, watched.appName, title, body)
+                        dismissOriginalIfEnabled(prefs, FeatureModule.FOOD_ORDERS, sbn, posted)
                         return@launch
                     }
                     "PACKAGE" -> if (prefs.isEnabled(FeatureModule.PACKAGE_DELIVERY)) {
-                        handlePackage(publisher, sbn, watched.appName, title, body)
+                        val posted = handlePackage(publisher, sbn, watched.appName, title, body)
+                        dismissOriginalIfEnabled(prefs, FeatureModule.PACKAGE_DELIVERY, sbn, posted)
                         return@launch
                     }
                     "AIRLINE" -> if (prefs.isEnabled(FeatureModule.TRAVEL)) {
-                        handleAirline(publisher, sbn, watched.appName, title, body)
+                        val posted = handleAirline(publisher, sbn, watched.appName, title, body)
+                        dismissOriginalIfEnabled(prefs, FeatureModule.TRAVEL, sbn, posted)
                         return@launch
                     }
                 }
@@ -96,7 +111,8 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             if (prefs.isEnabled(FeatureModule.BEDTIME) &&
                 OrderPackageParser.isClockBedtimeNotification(sbn.packageName, title, body)
             ) {
-                handleClockBedtime(publisher, sbn, title, body)
+                val posted = handleClockBedtime(publisher, sbn, title, body)
+                dismissOriginalIfEnabled(prefs, FeatureModule.BEDTIME, sbn, posted)
                 return@launch
             }
 
@@ -104,7 +120,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             if (prefs.isEnabled(FeatureModule.SEVERE_ALERTS) &&
                 OrderPackageParser.isPixelWeatherSevereAlert(sbn.packageName, title, body)
             ) {
-                publisher.publish(
+                val res = publisher.publish(
                     LiveUpdateRequest(
                         module = FeatureModule.SEVERE_ALERTS,
                         dedupKey = "weather_mirror_${title.hashCode()}",
@@ -118,6 +134,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                         sourceApp = sbn.packageName
                     )
                 )
+                dismissOriginalIfEnabled(prefs, FeatureModule.SEVERE_ALERTS, sbn, res.posted)
                 return@launch
             }
 
@@ -125,7 +142,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             if (prefs.isEnabled(FeatureModule.UPCOMING) &&
                 OrderPackageParser.isReminderNotification(sbn.packageName, title, body)
             ) {
-                publisher.publish(
+                val res = publisher.publish(
                     LiveUpdateRequest(
                         module = FeatureModule.UPCOMING,
                         notificationId = FeatureModule.UPCOMING.baseNotificationId + 2,
@@ -137,6 +154,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                         sourceApp = sbn.packageName
                     )
                 )
+                dismissOriginalIfEnabled(prefs, FeatureModule.UPCOMING, sbn, res.posted)
                 return@launch
             }
 
@@ -149,13 +167,14 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                 val casePct = Regex("""Case\s*[:·]?\s*(\d{1,3})%""", RegexOption.IGNORE_CASE)
                     .find(body)?.groupValues?.get(1)?.toIntOrNull()
                 if (left != null || right != null || casePct != null) {
-                    BluetoothMonitor.publishCompanionBatteryDetails(
+                    val posted = BluetoothMonitor.publishCompanionBatteryDetails(
                         context = applicationContext,
                         deviceName = title.ifBlank { "Earbuds" },
                         leftPct = left,
                         rightPct = right,
                         casePct = casePct
                     )
+                    dismissOriginalIfEnabled(prefs, FeatureModule.CONNECTED_DEVICES, sbn, posted)
                 }
             }
         }
@@ -167,8 +186,8 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         appName: String,
         title: String,
         body: String
-    ) {
-        val parsed = OrderPackageParser.parseFoodOrder(title, body) ?: return
+    ): Boolean {
+        val parsed = OrderPackageParser.parseFoodOrder(title, body) ?: return false
         val notifId = FeatureModule.FOOD_ORDERS.baseNotificationId + (sbn.packageName.hashCode() and 0x1F)
         val segments = listOf(
             ProgressSegmentSpec(25, 0xFF4C5CEB.toInt()),
@@ -187,7 +206,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             parsed.stage.chipFallback
         }
 
-        publisher.publish(
+        val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.FOOD_ORDERS,
                 notificationId = notifId,
@@ -207,12 +226,13 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             bypassDismissCheck = true
         )
 
-        if (parsed.stage == FoodStage.DELIVERED) {
+        if (parsed.stage == FoodStage.DELIVERED && res.posted) {
             scope.launch {
                 delay(5 * 60_000L)
                 publisher.cancel(notifId)
             }
         }
+        return res.posted
     }
 
     private suspend fun handlePackage(
@@ -221,8 +241,8 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         appName: String,
         title: String,
         body: String
-    ) {
-        val parsed = OrderPackageParser.parsePackageUpdate(title, body) ?: return
+    ): Boolean {
+        val parsed = OrderPackageParser.parsePackageUpdate(title, body) ?: return false
         val notifId = FeatureModule.PACKAGE_DELIVERY.baseNotificationId + (sbn.packageName.hashCode() and 0x1F)
         val segments = listOf(
             ProgressSegmentSpec(34, 0xFF4C5CEB.toInt()),
@@ -230,7 +250,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             ProgressSegmentSpec(33, 0xFF34A853.toInt())
         )
 
-        publisher.publish(
+        val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.PACKAGE_DELIVERY,
                 notificationId = notifId,
@@ -248,6 +268,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             ),
             bypassDismissCheck = true
         )
+        return res.posted
     }
 
     private suspend fun handleAirline(
@@ -256,8 +277,8 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         appName: String,
         title: String,
         body: String
-    ) {
-        val parsed = OrderPackageParser.parseAirlineAlert(title, body) ?: return
+    ): Boolean {
+        val parsed = OrderPackageParser.parseAirlineAlert(title, body) ?: return false
         val metrics = buildList {
             parsed.gate?.let { add(LiveMetricItem("Gate", LiveMetricValue.TextVal(it))) }
             parsed.terminal?.let { add(LiveMetricItem("Term", LiveMetricValue.TextVal(it))) }
@@ -265,7 +286,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         }.take(3)
 
         val chip = parsed.gate?.let { "G $it" } ?: parsed.flightNumber ?: "Flight"
-        publisher.publish(
+        val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.TRAVEL,
                 dedupKey = "airline_${parsed.flightNumber ?: sbn.packageName}_${parsed.status}",
@@ -278,6 +299,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             ),
             bypassDismissCheck = true
         )
+        return res.posted
     }
 
     private suspend fun handleClockBedtime(
@@ -285,7 +307,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         sbn: StatusBarNotification,
         title: String,
         body: String
-    ) {
+    ): Boolean {
         val am = getSystemService(AlarmManager::class.java)
         val nextAlarmMs = am?.nextAlarmClock?.triggerTime
         val alarmLabel = nextAlarmMs?.let {
@@ -301,7 +323,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             }
         }
 
-        publisher.publish(
+        val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.BEDTIME,
                 dedupKey = "bedtime_${SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())}",
@@ -313,5 +335,6 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                 sourceApp = "Clock"
             )
         )
+        return res.posted
     }
 }

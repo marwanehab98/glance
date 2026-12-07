@@ -131,7 +131,7 @@ object BluetoothMonitor {
         leftPct: Int?,
         rightPct: Int?,
         casePct: Int?
-    ) {
+    ): Boolean {
         val minBud = listOfNotNull(leftPct, rightPct).minOrNull()
         val isLow = minBud != null && minBud <= LOW_BATTERY_THRESHOLD
         val metrics = buildList {
@@ -139,7 +139,7 @@ object BluetoothMonitor {
             rightPct?.let { add(LiveMetricItem("Right", LiveMetricValue.IntVal(it, "%"))) }
             casePct?.let { add(LiveMetricItem("Case", LiveMetricValue.IntVal(it, "%"))) }
         }
-        publishDeviceCard(
+        return publishDeviceCard(
             context = context,
             deviceName = deviceName,
             batteryPercent = minBud ?: casePct,
@@ -156,7 +156,7 @@ object BluetoothMonitor {
         subMetrics: List<LiveMetricItem>,
         isLowBattery: Boolean,
         autoDismissAfterMs: Long?
-    ) {
+    ): Boolean {
         val btSettingsPi = PendingIntent.getActivity(
             context,
             2101,
@@ -185,7 +185,7 @@ object BluetoothMonitor {
         }
 
         val publisher = LiveUpdatePublisher(context)
-        publisher.publish(
+        val result = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.CONNECTED_DEVICES,
                 dedupKey = if (isLowBattery) "bt_low_$deviceName" else "bt_conn_$deviceName",
@@ -199,12 +199,13 @@ object BluetoothMonitor {
         )
 
         autoDismissJob?.cancel()
-        if (autoDismissAfterMs != null) {
+        if (autoDismissAfterMs != null && result.posted) {
             autoDismissJob = scope.launch {
                 delay(autoDismissAfterMs)
                 publisher.cancelModule(FeatureModule.CONNECTED_DEVICES)
             }
         }
+        return result.posted
     }
 
     private fun readBatteryViaReflectionSafe(device: BluetoothDevice): Int? {

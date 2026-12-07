@@ -483,6 +483,8 @@ fun WatchedAppsScreen(
     title: String,
     installedApps: List<InstalledAppInfo>,
     watchedApps: List<WatchedAppEntity>,
+    dismissOriginal: Boolean,
+    onToggleDismissOriginal: (Boolean) -> Unit,
     onLoadInstalled: () -> Unit,
     onToggleApp: (String, String, String, Boolean) -> Unit,
     onBack: () -> Unit
@@ -505,6 +507,23 @@ fun WatchedAppsScreen(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
+            item {
+                ExpressiveGroupedRow(
+                    position = GroupPosition.SINGLE,
+                    title = "Dismiss original notifications",
+                    subtitle = "Remove the source app's alert once Glance promotes it",
+                    icon = Icons.Rounded.DeleteOutline,
+                    useTertiaryBadge = dismissOriginal,
+                    onClick = { onToggleDismissOriginal(!dismissOriginal) },
+                    trailing = {
+                        ExpressiveSwitch(
+                            checked = dismissOriginal,
+                            onCheckedChange = onToggleDismissOriginal
+                        )
+                    }
+                )
+            }
+            item { Spacer(Modifier.height(10.dp)) }
             item {
                 ExpressiveSearchBar(
                     query = search,

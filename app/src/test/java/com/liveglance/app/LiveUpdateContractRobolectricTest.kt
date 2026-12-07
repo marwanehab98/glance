@@ -159,6 +159,20 @@ class LiveUpdateContractRobolectricTest {
 
         val prefs = PreferencesStore(context)
         assertTrue(prefs.currentSettings().enabledModules.isEmpty())
+        assertTrue(prefs.currentSettings().dismissOriginalModules.isEmpty())
+        assertEquals(7, FeatureModule.listenerDependentModules.size)
+        assertFalse(FeatureModule.WEATHER.usesNotificationListener)
+        assertTrue(FeatureModule.FOOD_ORDERS.usesNotificationListener)
+
+        // Verify per-module dismiss original toggles persist independently
+        prefs.setDismissOriginal(FeatureModule.FOOD_ORDERS, true)
+        prefs.setDismissOriginal(FeatureModule.BEDTIME, true)
+        val afterDismiss = prefs.currentSettings()
+        assertTrue(afterDismiss.shouldDismissOriginal(FeatureModule.FOOD_ORDERS))
+        assertTrue(afterDismiss.shouldDismissOriginal(FeatureModule.BEDTIME))
+        assertFalse(afterDismiss.shouldDismissOriginal(FeatureModule.PACKAGE_DELIVERY))
+        prefs.setDismissOriginal(FeatureModule.FOOD_ORDERS, false)
+        assertFalse(prefs.currentSettings().shouldDismissOriginal(FeatureModule.FOOD_ORDERS))
 
         // Verify CRUD round-trip
         db.sportsTeamDao().upsert(SportsTeamEntity("soccer:eng.1:364", "soccer", "eng.1", "364", "Liverpool", "LIV"))

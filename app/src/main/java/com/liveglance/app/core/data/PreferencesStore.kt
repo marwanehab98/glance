@@ -19,6 +19,7 @@ private val Context.liveGlanceDataStore: DataStore<Preferences> by preferencesDa
 
 data class AppSettings(
     val enabledModules: Set<FeatureModule> = emptySet(),
+    val dismissOriginalModules: Set<FeatureModule> = emptySet(),
     val useFahrenheit: Boolean = false,
     val aqiThreshold: Int = 100,
     val financeMoveThresholdPercent: Double = 3.0,
@@ -35,6 +36,7 @@ data class AppSettings(
     val lastLon: Double? = null
 ) {
     fun isEnabled(module: FeatureModule): Boolean = module in enabledModules
+    fun shouldDismissOriginal(module: FeatureModule): Boolean = module in dismissOriginalModules
 }
 
 class PreferencesStore(private val dataStore: DataStore<Preferences>) {
@@ -43,6 +45,7 @@ class PreferencesStore(private val dataStore: DataStore<Preferences>) {
 
     private object Keys {
         fun moduleKey(module: FeatureModule) = booleanPreferencesKey("module_${module.key}")
+        fun dismissOriginalKey(module: FeatureModule) = booleanPreferencesKey("dismiss_orig_${module.key}")
         val USE_FAHRENHEIT = booleanPreferencesKey("use_fahrenheit")
         val AQI_THRESHOLD = intPreferencesKey("aqi_threshold")
         val FINANCE_THRESHOLD = doublePreferencesKey("finance_threshold_pct")
@@ -63,8 +66,12 @@ class PreferencesStore(private val dataStore: DataStore<Preferences>) {
         val enabled = FeatureModule.entries.filterTo(mutableSetOf()) { module ->
             prefs[Keys.moduleKey(module)] ?: false
         }
+        val dismissOriginal = FeatureModule.listenerDependentModules.filterTo(mutableSetOf()) { module ->
+            prefs[Keys.dismissOriginalKey(module)] ?: false
+        }
         AppSettings(
             enabledModules = enabled,
+            dismissOriginalModules = dismissOriginal,
             useFahrenheit = prefs[Keys.USE_FAHRENHEIT] ?: false,
             aqiThreshold = prefs[Keys.AQI_THRESHOLD] ?: 100,
             financeMoveThresholdPercent = prefs[Keys.FINANCE_THRESHOLD] ?: 3.0,
@@ -86,6 +93,10 @@ class PreferencesStore(private val dataStore: DataStore<Preferences>) {
 
     suspend fun setModuleEnabled(module: FeatureModule, enabled: Boolean) {
         dataStore.edit { it[Keys.moduleKey(module)] = enabled }
+    }
+
+    suspend fun setDismissOriginal(module: FeatureModule, dismiss: Boolean) {
+        dataStore.edit { it[Keys.dismissOriginalKey(module)] = dismiss }
     }
 
     suspend fun setUseFahrenheit(value: Boolean) {

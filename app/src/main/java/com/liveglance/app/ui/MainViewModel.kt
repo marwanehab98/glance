@@ -157,6 +157,9 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     // Settings mutators
+    fun setDismissOriginal(module: FeatureModule, dismiss: Boolean) = viewModelScope.launch(Dispatchers.IO) {
+        prefs.setDismissOriginal(module, dismiss)
+    }
     fun setUseFahrenheit(v: Boolean) = viewModelScope.launch(Dispatchers.IO) { prefs.setUseFahrenheit(v) }
     fun setAqiThreshold(v: Int) = viewModelScope.launch(Dispatchers.IO) { prefs.setAqiThreshold(v) }
     fun setFinanceThreshold(v: Double) = viewModelScope.launch(Dispatchers.IO) { prefs.setFinanceThreshold(v) }

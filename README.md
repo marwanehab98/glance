@@ -11,7 +11,7 @@ A Material 3 Expressive Android **Live Updates** app recreating Google Pixel's *
 - **Finance** — Custom ticker % move alerts and market close summaries via Yahoo Finance.
 - **Travel** — Calendar flight auto-detection, manual flight tracker, and airline notification mirroring.
 - **Upcoming** — Calendar countdowns, in-progress `ProgressStyle` event bars, and reminder mirroring.
-- **Food & Household Orders** — English & Arabic `NotificationListenerService` `ProgressStyle` Live Update promoter (with native Live Update deduplication).
+- **Food & Household Orders** — English & Arabic `NotificationListenerService` `ProgressStyle` Live Update promoter (with native Live Update deduplication and optional per-feature dismissal of original notifications).
 - **Package Delivery** — English & Arabic courier tracking promoter.
 - **Bedtime** — Bedtime mirror, optional local schedule, and next alarm awareness.
 - **Connected Devices** — Bluetooth connect popup and persistent low-battery (≤20%) alert.
