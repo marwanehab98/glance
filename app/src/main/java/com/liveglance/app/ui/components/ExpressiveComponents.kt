@@ -149,7 +149,7 @@ fun ExpressiveGroupedRow(
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "rowContentColor"
     )
-    // Match PaySwitch's Fixed tonal roles so icon badges stay crisp & pastel in both light and dark modes
+    // Use Material 3 Fixed tonal roles so icon badges stay crisp & pastel in both light and dark modes
     val iconBg = when {
         useTertiaryBadge -> MaterialTheme.colorScheme.tertiaryFixed
         else -> MaterialTheme.colorScheme.primaryFixed
@@ -295,7 +295,7 @@ fun LiveGlanceHeroCard(
                 .padding(horizontal = 20.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Dynamic-colored Material 3 Expressive illustration matching PaySwitch WalletHeroIllustrationCard
+            // Dynamic-colored Material 3 Expressive illustration
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -306,7 +306,7 @@ fun LiveGlanceHeroCard(
                     val cx = size.width / 2f
                     val cy = size.height / 2f
 
-                    // Ambient dynamic blobs (matching PaySwitch's dual-circle backdrop)
+                    // Ambient dual-circle dynamic backdrop
                     drawCircle(
                         color = primaryContainer.copy(alpha = 0.45f),
                         radius = size.minDimension * 0.46f,
@@ -318,7 +318,7 @@ fun LiveGlanceHeroCard(
                         center = Offset(cx + 58.dp.toPx(), cy - 22.dp.toPx())
                     )
 
-                    // Tilted tertiaryFixed accent card behind (PaySwitch signature layer)
+                    // Tilted tertiaryFixed accent card behind
                     rotate(degrees = -9f, pivot = Offset(cx, cy + 12.dp.toPx())) {
                         drawRoundRect(
                             color = tertiaryFixed.copy(alpha = 0.88f),
@@ -349,7 +349,7 @@ fun LiveGlanceHeroCard(
                         cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
                     )
 
-                    // Tilted foreground Live Update card matching PaySwitch's primary -> primaryContainer gradient
+                    // Tilted foreground Live Update card with primary -> primaryContainer gradient
                     rotate(degrees = 3f, pivot = Offset(cx, cy + 8.dp.toPx())) {
                         val cardW = 192.dp.toPx()
                         val cardH = 104.dp.toPx()
@@ -367,7 +367,7 @@ fun LiveGlanceHeroCard(
                             cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx())
                         )
 
-                        // Rounded live badge chip on top-left (like PaySwitch's primaryFixed EMV chip)
+                        // Rounded live badge chip on top-left
                         drawRoundRect(
                             color = primaryFixed.copy(alpha = 0.92f),
                             topLeft = Offset(cardLeft + 20.dp.toPx(), topOffset(cardTop, 22.dp.toPx())),
@@ -395,7 +395,7 @@ fun LiveGlanceHeroCard(
                             cornerRadius = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx())
                         )
 
-                        // Four bottom indicator dots (PaySwitch card rhythm)
+                        // Four bottom indicator dots
                         val dotY = cardTop + cardH - 22.dp.toPx()
                         for (i in 0 until 4) {
                             drawCircle(
@@ -410,7 +410,7 @@ fun LiveGlanceHeroCard(
 
             Spacer(Modifier.height(8.dp))
 
-            // Tonal status pill (matches PaySwitch "Default · CIB Pay" pill)
+            // Tonal status pill
             Surface(
                 shape = RoundedCornerShape(50),
                 color = if (ready) {
@@ -486,7 +486,7 @@ fun FloatingExpressiveNavDock(
         horizontalArrangement = Arrangement.spacedBy(10.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Floating pill nav bar (exact PaySwitch FloatingWalletDock palette & motion)
+        // Floating pill nav bar using Material 3 Expressive Fixed tonal roles & motion
         Surface(
             shape = CircleShape,
             color = MaterialTheme.colorScheme.primaryFixed,
@@ -562,7 +562,7 @@ fun FloatingExpressiveNavDock(
             }
         }
 
-        // Detached rounded-square companion FAB (exact PaySwitch primaryFixedDim / onPrimaryFixed)
+        // Detached rounded-square companion FAB (primaryFixedDim / onPrimaryFixed)
         Surface(
             modifier = Modifier
                 .size(56.dp)
@@ -586,7 +586,7 @@ fun FloatingExpressiveNavDock(
 
 /**
  * Matching top fadeout gradient scrim behind the status bar so scrolling content
- * glides edge-to-edge behind system icons and dissolves seamlessly into PaySwitch's page surface.
+ * glides edge-to-edge behind system icons and dissolves seamlessly into the page surface.
  */
 @Composable
 fun EdgeToEdgeTopScrim(
@@ -612,7 +612,7 @@ fun EdgeToEdgeTopScrim(
 
 /**
  * Matching bottom fadeout gradient scrim behind the floating nav dock & gesture bar
- * so scrolling content dissolves smoothly into PaySwitch's page surface.
+ * so scrolling content dissolves smoothly into the page surface.
  */
 @Composable
 fun EdgeToEdgeBottomScrim(

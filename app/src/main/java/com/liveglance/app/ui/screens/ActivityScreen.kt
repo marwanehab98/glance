@@ -101,7 +101,7 @@ fun ActivityScreen(
             ExpressiveScreenHeader(title = "Activity")
         }
 
-        // PaySwitch-style Activity Summary Hero Card
+        // Material 3 Expressive Activity Summary Hero Card
         item(key = "summary_card") {
             Surface(
                 shape = RoundedCornerShape(32.dp),
@@ -178,7 +178,7 @@ fun ActivityScreen(
             }
         }
 
-        // PaySwitch-style tertiaryFixed "+ Test" pill + filter chips row
+        // Expressive tertiaryFixed "+ Test" pill + filter chips row
         item(key = "filter_row") {
             Row(
                 modifier = Modifier

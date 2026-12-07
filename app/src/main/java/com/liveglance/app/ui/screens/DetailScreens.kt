@@ -97,7 +97,7 @@ fun PredictiveBackDetailScaffold(
     val cardBackground = glanceCardBackground()
 
     // NavHost 2.10+ drives real-time predictive back via SeekableTransitionState;
-    // painting an opaque edge-to-edge PaySwitch background + matching top/bottom fadeout scrims keeps transitions crisp.
+    // painting an opaque edge-to-edge background + matching top/bottom fadeout scrims keeps transitions crisp.
     Box(
         modifier = Modifier
             .fillMaxSize()
@@ -118,7 +118,7 @@ fun PredictiveBackDetailScaffold(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Expressive circular tonal back button matching PaySwitch sub-pages
+            // Expressive circular tonal back button
             Surface(
                 modifier = Modifier
                     .size(44.dp)

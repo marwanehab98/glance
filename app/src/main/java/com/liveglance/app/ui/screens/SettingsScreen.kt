@@ -136,7 +136,7 @@ fun SettingsScreen(
     ) {
         item { ExpressiveScreenHeader(title = "Settings") }
 
-        // Group 1: Live Updates & Permissions (PaySwitch style)
+        // Group 1: Live Updates & Permissions
         item { ExpressiveSectionLabel("Live Updates & security") }
 
         item {

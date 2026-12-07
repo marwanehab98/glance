@@ -63,13 +63,13 @@ private val FallbackDarkColors = darkColorScheme(
 )
 
 /**
- * Matches PaySwitch's system wallpaper-tinted canvas (Pixel Settings / Essentials).
+ * System wallpaper-tinted canvas matching Pixel Settings / Material 3 Expressive surfaces.
  */
 @Composable
 fun glancePageBackground(): Color = MaterialTheme.colorScheme.surfaceContainer
 
 /**
- * Matches PaySwitch's adaptive card elevation surface:
+ * Adaptive card elevation surface:
  * surfaceContainerHigh in dark mode, surfaceContainerLowest in light mode.
  */
 @Composable
