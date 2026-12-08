@@ -1,5 +1,6 @@
 package com.liveglance.app.ui.screens
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
@@ -10,9 +11,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBars
@@ -21,6 +26,7 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
@@ -36,6 +42,7 @@ import androidx.compose.material.icons.rounded.Flight
 import androidx.compose.material.icons.rounded.FolderOpen
 import androidx.compose.material.icons.rounded.Memory
 import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material3.Button
@@ -49,15 +56,22 @@ import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.FinanceTickerEntity
@@ -104,11 +118,13 @@ fun PredictiveBackDetailScaffold(
     onBack: () -> Unit,
     content: @Composable (PaddingValues) -> Unit
 ) {
+    val layoutDirection = LocalLayoutDirection.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
     val listPadding = PaddingValues(
-        start = 18.dp,
-        end = 18.dp,
+        start = 18.dp + cutoutPadding.calculateStartPadding(layoutDirection),
+        end = 18.dp + cutoutPadding.calculateEndPadding(layoutDirection),
         top = statusTop + 72.dp,
         bottom = navBottom + 44.dp
     )
@@ -121,6 +137,7 @@ fun PredictiveBackDetailScaffold(
         modifier = Modifier
             .fillMaxSize()
             .background(pageBackground)
+            .imePadding()
     ) {
         content(listPadding)
 
@@ -137,10 +154,10 @@ fun PredictiveBackDetailScaffold(
                 .padding(horizontal = 16.dp, vertical = 12.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            // Expressive circular tonal back button
+            // Expressive circular tonal back button (48dp a11y target)
             Surface(
                 modifier = Modifier
-                    .size(44.dp)
+                    .size(48.dp)
                     .clip(CircleShape)
                     .clickable(role = Role.Button, onClick = onBack),
                 shape = CircleShape,
@@ -160,7 +177,10 @@ fun PredictiveBackDetailScaffold(
                 text = title,
                 style = MaterialTheme.typography.headlineSmall,
                 fontWeight = FontWeight.SemiBold,
-                color = MaterialTheme.colorScheme.onSurface
+                color = MaterialTheme.colorScheme.onSurface,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.weight(1f)
             )
         }
 
@@ -177,6 +197,9 @@ fun SportsConfigScreen(
     teamSearchResults: List<com.liveglance.app.engine.sports.TeamSearchResult>,
     leagueTeams: List<EspnTeam>,
     isSearching: Boolean,
+    isLoadingLeague: Boolean = isSearching,
+    searchError: String? = null,
+    leagueError: String? = null,
     onSearchTeams: (String) -> Unit,
     onClearSearch: () -> Unit,
     onAddSearchTeam: (com.liveglance.app.engine.sports.TeamSearchResult) -> Unit,
@@ -185,22 +208,37 @@ fun SportsConfigScreen(
     onRemoveTeam: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    var globalQuery by remember { mutableStateOf("") }
-    var hasSearched by remember { mutableStateOf(false) }
-    var selectedLeague by remember { mutableStateOf<LeagueOption?>(null) }
-    var filterQuery by remember { mutableStateOf("") }
+    var globalQuery by rememberSaveable { mutableStateOf("") }
+    var lastSubmittedQuery by rememberSaveable { mutableStateOf("") }
+    var hasSearched by rememberSaveable { mutableStateOf(false) }
+    var selectedLeagueKey by rememberSaveable { mutableStateOf<String?>(null) }
+    val selectedLeague = remember(selectedLeagueKey) {
+        EspnClient.supportedLeagues.firstOrNull { "${it.sport}:${it.league}" == selectedLeagueKey }
+    }
+    var filterQuery by rememberSaveable { mutableStateOf("") }
+
+    val currentSearchTeams by rememberUpdatedState(onSearchTeams)
+    val currentClearSearch by rememberUpdatedState(onClearSearch)
+    val filteredLeagueTeams = remember(leagueTeams, filterQuery) {
+        leagueTeams.filter {
+            filterQuery.isBlank() || it.displayName.contains(filterQuery, ignoreCase = true)
+        }
+    }
 
     LaunchedEffect(globalQuery) {
         val trimmed = globalQuery.trim()
         if (trimmed.length < 2) {
             hasSearched = false
-            onClearSearch()
+            lastSubmittedQuery = ""
+            currentClearSearch()
             return@LaunchedEffect
         }
+        if (trimmed == lastSubmittedQuery) return@LaunchedEffect
         delay(420)
-        selectedLeague = null
+        selectedLeagueKey = null
         hasSearched = true
-        onSearchTeams(trimmed)
+        lastSubmittedQuery = trimmed
+        currentSearchTeams(trimmed)
     }
 
     PredictiveBackDetailScaffold(title = "Sports teams", onBack = onBack) { contentPadding ->
@@ -209,9 +247,9 @@ fun SportsConfigScreen(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            item { ExpressiveSectionLabel("Followed teams (${followedTeams.size})") }
+            item(key = "sec_followed", contentType = "section_label") { ExpressiveSectionLabel("Followed teams (${followedTeams.size})") }
             if (followedTeams.isEmpty()) {
-                item {
+                item(key = "empty_followed", contentType = "empty") {
                     ExpressiveGroupedRow(
                         position = GroupPosition.SINGLE,
                         title = "No teams selected",
@@ -221,12 +259,16 @@ fun SportsConfigScreen(
                     )
                 }
             } else {
-                items(followedTeams.size, key = { followedTeams[it].id }) { idx ->
+                items(
+                    count = followedTeams.size,
+                    key = { followedTeams[it].id },
+                    contentType = { "followed_team" }
+                ) { idx ->
                     val team = followedTeams[idx]
                     val scopeLabel = if (team.league == EspnClient.ALL_COMPETITIONS_LEAGUE) {
                         "All competitions"
                     } else {
-                        team.league.uppercase()
+                        team.league.uppercase(Locale.ROOT)
                     }
                     ExpressiveGroupedRow(
                         position = groupPositionFor(idx, followedTeams.size),
@@ -242,8 +284,8 @@ fun SportsConfigScreen(
                 }
             }
 
-            item { ExpressiveSectionLabel("Add teams") }
-            item {
+            item(key = "sec_add", contentType = "section_label") { ExpressiveSectionLabel("Add teams") }
+            item(key = "search_bar", contentType = "search_bar") {
                 ExpressiveSearchBar(
                     query = globalQuery,
                     onQueryChange = { globalQuery = it },
@@ -252,21 +294,37 @@ fun SportsConfigScreen(
                     onSubmit = {
                         val trimmed = globalQuery.trim()
                         if (trimmed.length >= 2) {
-                            selectedLeague = null
+                            selectedLeagueKey = null
                             hasSearched = true
+                            lastSubmittedQuery = trimmed
                             onSearchTeams(trimmed)
                         }
                     },
                     onClear = {
                         hasSearched = false
+                        lastSubmittedQuery = ""
                         onClearSearch()
                     },
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
             }
 
-            if (selectedLeague == null && hasSearched && !isSearching && teamSearchResults.isEmpty()) {
-                item {
+            if (selectedLeague == null && searchError != null && !isSearching) {
+                item(key = "search_error", contentType = "error") {
+                    ExpressiveGroupedRow(
+                        position = GroupPosition.SINGLE,
+                        title = "Search failed",
+                        subtitle = "$searchError · Tap to retry",
+                        icon = Icons.Rounded.Refresh,
+                        useTertiaryBadge = true,
+                        onClick = {
+                            val trimmed = globalQuery.trim()
+                            if (trimmed.length >= 2) onSearchTeams(trimmed)
+                        }
+                    )
+                }
+            } else if (selectedLeague == null && hasSearched && !isSearching && teamSearchResults.isEmpty()) {
+                item(key = "no_teams", contentType = "empty") {
                     ExpressiveGroupedRow(
                         position = GroupPosition.SINGLE,
                         title = "No teams found",
@@ -277,8 +335,9 @@ fun SportsConfigScreen(
                 }
             } else if (teamSearchResults.isNotEmpty() && selectedLeague == null) {
                 items(
-                    teamSearchResults.size,
-                    key = { "search_${teamSearchResults[it].sport}_${teamSearchResults[it].espnTeamId}" }
+                    count = teamSearchResults.size,
+                    key = { "search_${teamSearchResults[it].sport}_${teamSearchResults[it].espnTeamId}" },
+                    contentType = { "search_result" }
                 ) { idx ->
                     val item = teamSearchResults[idx]
                     val alreadyAdded = followedTeams.any {
@@ -299,8 +358,8 @@ fun SportsConfigScreen(
                 }
             }
 
-            item { ExpressiveSectionLabel("Browse by league") }
-            item {
+            item(key = "sec_browse", contentType = "section_label") { ExpressiveSectionLabel("Browse by league") }
+            item(key = "league_chips", contentType = "chips") {
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
@@ -315,10 +374,10 @@ fun SportsConfigScreen(
                             selected = isSelected,
                             onClick = {
                                 if (isSelected) {
-                                    selectedLeague = null
+                                    selectedLeagueKey = null
                                     filterQuery = ""
                                 } else {
-                                    selectedLeague = league
+                                    selectedLeagueKey = "${league.sport}:${league.league}"
                                     filterQuery = ""
                                     onSelectLeague(league)
                                 }
@@ -328,46 +387,58 @@ fun SportsConfigScreen(
                 }
             }
 
-            if (selectedLeague != null) {
-                item {
+            val activeLeague = selectedLeague
+            if (activeLeague != null) {
+                item(key = "league_filter", contentType = "search_bar") {
                     ExpressiveSearchBar(
                         query = filterQuery,
                         onQueryChange = { filterQuery = it },
-                        placeholder = "Filter ${selectedLeague?.label}…",
-                        isLoading = isSearching,
+                        placeholder = "Filter ${activeLeague.label}…",
+                        isLoading = isLoadingLeague,
                         modifier = Modifier.padding(bottom = 8.dp)
                     )
                 }
 
-                if (isSearching) {
-                    item {
+                if (isLoadingLeague) {
+                    item(key = "league_loading", contentType = "loading") {
                         Box(Modifier.fillMaxWidth().padding(24.dp), contentAlignment = Alignment.Center) {
                             CircularProgressIndicator()
                         }
                     }
-                } else {
-                    val filtered = leagueTeams.filter {
-                        filterQuery.isBlank() || it.displayName.contains(filterQuery, ignoreCase = true)
+                } else if (leagueError != null) {
+                    item(key = "league_error", contentType = "error") {
+                        ExpressiveGroupedRow(
+                            position = GroupPosition.SINGLE,
+                            title = "Could not load ${activeLeague.label}",
+                            subtitle = "$leagueError · Tap to retry",
+                            icon = Icons.Rounded.Refresh,
+                            useTertiaryBadge = true,
+                            onClick = { onSelectLeague(activeLeague) }
+                        )
                     }
-                    items(filtered.size, key = { "espn_${filtered[it].id}" }) { idx ->
-                        val team = filtered[idx]
-                        val league = selectedLeague!!
+                } else {
+                    items(
+                        count = filteredLeagueTeams.size,
+                        key = { "espn_${filteredLeagueTeams[it].id}" },
+                        contentType = { "league_team" }
+                    ) { idx ->
+                        val team = filteredLeagueTeams[idx]
                         val alreadyAdded = followedTeams.any {
-                            it.sport.equals(league.sport, ignoreCase = true) && it.espnTeamId == team.id
+                            it.sport.equals(activeLeague.sport, ignoreCase = true) && it.espnTeamId == team.id
                         }
-                        val sub = if (league.sport == "soccer") {
+                        val sub = if (activeLeague.sport == "soccer") {
                             "All competitions · ${team.abbreviation}"
                         } else {
                             team.abbreviation
                         }
                         ExpressiveGroupedRow(
-                            position = groupPositionFor(idx, filtered.size),
+                            position = groupPositionFor(idx, filteredLeagueTeams.size),
                             title = team.displayName,
                             subtitle = sub,
                             icon = Icons.Rounded.SportsSoccer,
                             useTertiaryBadge = idx % 2 == 1,
                             badgeText = if (alreadyAdded) "Added" else null,
-                            onClick = { if (!alreadyAdded) onAddTeam(league, team) },
+                            onClick = { if (!alreadyAdded) onAddTeam(activeLeague, team) },
                             trailing = if (!alreadyAdded) {
                                 { Icon(Icons.Rounded.Add, contentDescription = "Add") }
                             } else null
@@ -384,25 +455,33 @@ fun FinanceConfigScreen(
     tickers: List<FinanceTickerEntity>,
     searchResults: List<YahooSearchQuote>,
     isSearching: Boolean,
+    searchError: String? = null,
     onSearch: (String) -> Unit,
     onClearSearch: () -> Unit,
     onAddTicker: (String, String) -> Unit,
     onRemoveTicker: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    var query by remember { mutableStateOf("") }
-    var hasSearched by remember { mutableStateOf(false) }
+    var query by rememberSaveable { mutableStateOf("") }
+    var lastSubmittedQuery by rememberSaveable { mutableStateOf("") }
+    var hasSearched by rememberSaveable { mutableStateOf(false) }
+
+    val currentSearch by rememberUpdatedState(onSearch)
+    val currentClearSearch by rememberUpdatedState(onClearSearch)
 
     LaunchedEffect(query) {
         val trimmed = query.trim()
         if (trimmed.isEmpty()) {
             hasSearched = false
-            onClearSearch()
+            lastSubmittedQuery = ""
+            currentClearSearch()
             return@LaunchedEffect
         }
+        if (trimmed == lastSubmittedQuery) return@LaunchedEffect
         delay(420)
         hasSearched = true
-        onSearch(trimmed)
+        lastSubmittedQuery = trimmed
+        currentSearch(trimmed)
     }
 
     PredictiveBackDetailScaffold(title = "Finance watchlist", onBack = onBack) { contentPadding ->
@@ -411,7 +490,7 @@ fun FinanceConfigScreen(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            item {
+            item(key = "search_bar", contentType = "search_bar") {
                 ExpressiveSearchBar(
                     query = query,
                     onQueryChange = { query = it },
@@ -421,19 +500,35 @@ fun FinanceConfigScreen(
                         val trimmed = query.trim()
                         if (trimmed.isNotEmpty()) {
                             hasSearched = true
+                            lastSubmittedQuery = trimmed
                             onSearch(trimmed)
                         }
                     },
                     onClear = {
                         hasSearched = false
+                        lastSubmittedQuery = ""
                         onClearSearch()
                     },
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
             }
 
-            if (hasSearched && !isSearching && searchResults.isEmpty()) {
-                item {
+            if (searchError != null && !isSearching) {
+                item(key = "search_error", contentType = "error") {
+                    ExpressiveGroupedRow(
+                        position = GroupPosition.SINGLE,
+                        title = "Search failed",
+                        subtitle = "$searchError · Tap to retry",
+                        icon = Icons.Rounded.Refresh,
+                        useTertiaryBadge = true,
+                        onClick = {
+                            val trimmed = query.trim()
+                            if (trimmed.isNotEmpty()) onSearch(trimmed)
+                        }
+                    )
+                }
+            } else if (hasSearched && !isSearching && searchResults.isEmpty()) {
+                item(key = "no_tickers", contentType = "empty") {
                     ExpressiveGroupedRow(
                         position = GroupPosition.SINGLE,
                         title = "No tickers found",
@@ -443,8 +538,12 @@ fun FinanceConfigScreen(
                     )
                 }
             } else if (searchResults.isNotEmpty()) {
-                item { ExpressiveSectionLabel("Search results") }
-                items(searchResults.size, key = { "res_${searchResults[it].symbol}" }) { idx ->
+                item(key = "sec_results", contentType = "section_label") { ExpressiveSectionLabel("Search results") }
+                items(
+                    count = searchResults.size,
+                    key = { "res_${searchResults[it].symbol}" },
+                    contentType = { "ticker_result" }
+                ) { idx ->
                     val q = searchResults[idx]
                     val name = q.shortname.ifBlank { q.longname.ifBlank { q.symbol } }
                     ExpressiveGroupedRow(
@@ -459,9 +558,9 @@ fun FinanceConfigScreen(
                 }
             }
 
-            item { ExpressiveSectionLabel("Watched tickers (${tickers.size})") }
+            item(key = "sec_watched", contentType = "section_label") { ExpressiveSectionLabel("Watched tickers (${tickers.size})") }
             if (tickers.isEmpty()) {
-                item {
+                item(key = "empty_watchlist", contentType = "empty") {
                     ExpressiveGroupedRow(
                         position = GroupPosition.SINGLE,
                         title = "Watchlist is empty",
@@ -470,7 +569,11 @@ fun FinanceConfigScreen(
                     )
                 }
             } else {
-                items(tickers.size, key = { tickers[it].symbol }) { idx ->
+                items(
+                    count = tickers.size,
+                    key = { tickers[it].symbol },
+                    contentType = { "watched_ticker" }
+                ) { idx ->
                     val t = tickers[idx]
                     val sub = if (t.lastPrice > 0.0) {
                         String.format(Locale.US, "%s · %.2f (%+.1f%%)", t.displayName, t.lastPrice, t.lastChangePercent)
@@ -508,7 +611,7 @@ fun WatchedAppsScreen(
     onToggleApp: (String, String, String, Boolean) -> Unit,
     onBack: () -> Unit
 ) {
-    var search by remember { mutableStateOf("") }
+    var search by rememberSaveable { mutableStateOf("") }
     LaunchedEffect(Unit) { onLoadInstalled() }
 
     val watchedPkgs = remember(watchedApps, category) {
@@ -526,7 +629,7 @@ fun WatchedAppsScreen(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(3.dp)
         ) {
-            item {
+            item(key = "ai_banner", contentType = "row") {
                 ExpressiveGroupedRow(
                     position = GroupPosition.TOP,
                     title = if (activeLlmModelName != null) {
@@ -545,7 +648,7 @@ fun WatchedAppsScreen(
                     badgeText = if (activeLlmModelName != null) "Ready" else "Setup"
                 )
             }
-            item {
+            item(key = "dismiss_orig", contentType = "row") {
                 ExpressiveGroupedRow(
                     position = GroupPosition.BOTTOM,
                     title = "Dismiss original notifications",
@@ -561,8 +664,8 @@ fun WatchedAppsScreen(
                     }
                 )
             }
-            item { Spacer(Modifier.height(10.dp)) }
-            item {
+            item(key = "spacer", contentType = "spacer") { Spacer(Modifier.height(10.dp)) }
+            item(key = "search_bar", contentType = "search_bar") {
                 ExpressiveSearchBar(
                     query = search,
                     onQueryChange = { search = it },
@@ -570,8 +673,12 @@ fun WatchedAppsScreen(
                     modifier = Modifier.padding(bottom = 8.dp)
                 )
             }
-            item { ExpressiveSectionLabel("${watchedPkgs.size} app(s) watched") }
-            items(filtered.size, key = { filtered[it].packageName }) { idx ->
+            item(key = "sec_watched", contentType = "section_label") { ExpressiveSectionLabel("${watchedPkgs.size} app(s) watched") }
+            items(
+                count = filtered.size,
+                key = { filtered[it].packageName },
+                contentType = { "app_row" }
+            ) { idx ->
                 val app = filtered[idx]
                 val checked = app.packageName in watchedPkgs
                 ExpressiveGroupedRow(
@@ -601,12 +708,17 @@ fun FlightTrackerScreen(
     onOpenAirlineApps: () -> Unit,
     onBack: () -> Unit
 ) {
-    var flightNo by remember { mutableStateOf("") }
-    var origin by remember { mutableStateOf("") }
-    var dest by remember { mutableStateOf("") }
-    var gate by remember { mutableStateOf("") }
-    var hoursFromNow by remember { mutableStateOf("2") }
-    var durationHours by remember { mutableStateOf("3") }
+    val context = LocalContext.current
+    var flightNo by rememberSaveable { mutableStateOf("") }
+    var origin by rememberSaveable { mutableStateOf("") }
+    var dest by rememberSaveable { mutableStateOf("") }
+    var gate by rememberSaveable { mutableStateOf("") }
+    var hoursFromNow by rememberSaveable { mutableStateOf("2") }
+    var durationHours by rememberSaveable { mutableStateOf("3") }
+    var formError by rememberSaveable { mutableStateOf<String?>(null) }
+
+    val dateFmt = remember { SimpleDateFormat("MMM d", Locale.getDefault()) }
+    val timeFmt = remember(context) { DateFormat.getTimeFormat(context) }
 
     PredictiveBackDetailScaffold(title = "Travel & flights", onBack = onBack) { contentPadding ->
         LazyColumn(
@@ -614,7 +726,7 @@ fun FlightTrackerScreen(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
-            item {
+            item(key = "manual_form", contentType = "form") {
                 Surface(
                     shape = RoundedCornerShape(24.dp),
                     color = glanceCardBackground(),
@@ -657,32 +769,55 @@ fun FlightTrackerScreen(
                         Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                             OutlinedTextField(
                                 value = hoursFromNow,
-                                onValueChange = { hoursFromNow = it },
+                                onValueChange = {
+                                    hoursFromNow = it
+                                    formError = null
+                                },
                                 label = { Text("Departs in (hrs)") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
                             )
                             OutlinedTextField(
                                 value = durationHours,
-                                onValueChange = { durationHours = it },
+                                onValueChange = {
+                                    durationHours = it
+                                    formError = null
+                                },
                                 label = { Text("Duration (hrs)") },
                                 singleLine = true,
+                                keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Decimal),
                                 modifier = Modifier.weight(1f)
+                            )
+                        }
+                        if (formError != null) {
+                            Text(
+                                text = formError.orEmpty(),
+                                color = MaterialTheme.colorScheme.error,
+                                style = MaterialTheme.typography.bodySmall
                             )
                         }
                         Button(
                             onClick = {
-                                if (flightNo.isNotBlank()) {
-                                    val now = System.currentTimeMillis()
-                                    val depHrs = hoursFromNow.toDoubleOrNull() ?: 2.0
-                                    val durHrs = durationHours.toDoubleOrNull() ?: 3.0
-                                    val depMs = now + (depHrs * 3_600_000L).toLong()
-                                    val arrMs = depMs + (durHrs * 3_600_000L).toLong()
-                                    onAddFlight(flightNo, origin, dest, depMs, arrMs, gate)
-                                    flightNo = ""
-                                    origin = ""
-                                    dest = ""
-                                    gate = ""
+                                val depHrs = hoursFromNow.toDoubleOrNull()
+                                val durHrs = durationHours.toDoubleOrNull()
+                                when {
+                                    flightNo.isBlank() -> formError = "Enter a flight number"
+                                    depHrs == null || !depHrs.isFinite() || depHrs < 0.0 || depHrs > 8760.0 ->
+                                        formError = "Departure hours must be between 0 and 8760"
+                                    durHrs == null || !durHrs.isFinite() || durHrs <= 0.0 || durHrs > 24.0 ->
+                                        formError = "Duration must be between 0.25 and 24 hours"
+                                    else -> {
+                                        val now = System.currentTimeMillis()
+                                        val depMs = now + (depHrs * 3_600_000L).toLong()
+                                        val arrMs = depMs + (durHrs * 3_600_000L).toLong()
+                                        onAddFlight(flightNo, origin, dest, depMs, arrMs, gate)
+                                        flightNo = ""
+                                        origin = ""
+                                        dest = ""
+                                        gate = ""
+                                        formError = null
+                                    }
                                 }
                             },
                             modifier = Modifier.fillMaxWidth()
@@ -693,7 +828,7 @@ fun FlightTrackerScreen(
                 }
             }
 
-            item {
+            item(key = "airline_apps", contentType = "row") {
                 ExpressiveGroupedRow(
                     position = GroupPosition.SINGLE,
                     title = "Watched airline apps",
@@ -704,9 +839,9 @@ fun FlightTrackerScreen(
                 )
             }
 
-            item { ExpressiveSectionLabel("Tracked flights (${flights.size})") }
+            item(key = "sec_flights", contentType = "section_label") { ExpressiveSectionLabel("Tracked flights (${flights.size})") }
             if (flights.isEmpty()) {
-                item {
+                item(key = "empty_flights", contentType = "empty") {
                     ExpressiveGroupedRow(
                         position = GroupPosition.SINGLE,
                         title = "No flights tracked",
@@ -715,13 +850,16 @@ fun FlightTrackerScreen(
                     )
                 }
             } else {
-                val fmt = SimpleDateFormat("MMM d, HH:mm", Locale.getDefault())
-                items(flights.size, key = { flights[it].id }) { idx ->
+                items(
+                    count = flights.size,
+                    key = { flights[it].id },
+                    contentType = { "flight_row" }
+                ) { idx ->
                     val f = flights[idx]
                     ExpressiveGroupedRow(
                         position = groupPositionFor(idx, flights.size),
                         title = "${f.flightNumber} · ${f.origin} → ${f.destination}",
-                        subtitle = "${fmt.format(Date(f.departureEpochMs))} · ${f.source}${if (f.gate.isNotBlank()) " · Gate ${f.gate}" else ""}",
+                        subtitle = "${dateFmt.format(Date(f.departureEpochMs))}, ${timeFmt.format(Date(f.departureEpochMs))} · ${f.source}${if (f.gate.isNotBlank()) " · Gate ${f.gate}" else ""}",
                         icon = Icons.Rounded.Flight,
                         trailing = {
                             IconButton(onClick = { onRemoveFlight(f.id) }) {
@@ -746,15 +884,15 @@ fun TestParserScreen(
     onSendTest: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    var sampleApp by remember { mutableStateOf("talabat") }
-    var sampleTitle by remember { mutableStateOf("talabat") }
-    var sampleBody by remember {
+    var sampleApp by rememberSaveable { mutableStateOf("talabat") }
+    var sampleTitle by rememberSaveable { mutableStateOf("talabat") }
+    var sampleBody by rememberSaveable {
         mutableStateOf(
             "Get EGP 300 off when you pay with your Banque Misr credit card on talabat Mart, delivered to your door in just 15 minutes."
         )
     }
-    var sampleChannel by remember { mutableStateOf("") }
-    var mode by remember { mutableStateOf("FOOD") }
+    var sampleChannel by rememberSaveable { mutableStateOf("") }
+    var mode by rememberSaveable { mutableStateOf("FOOD") }
 
     PredictiveBackDetailScaffold(title = "On-device AI sandbox", onBack = onBack) { contentPadding ->
         LazyColumn(
@@ -762,7 +900,7 @@ fun TestParserScreen(
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
-            item {
+            item(key = "active_model", contentType = "row") {
                 ExpressiveGroupedRow(
                     position = GroupPosition.SINGLE,
                     title = if (activeLlmModelName != null) {
@@ -787,7 +925,7 @@ fun TestParserScreen(
                 )
             }
 
-            item {
+            item(key = "preset_chips", contentType = "chips") {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -839,7 +977,7 @@ fun TestParserScreen(
                 }
             }
 
-            item {
+            item(key = "mode_chips", contentType = "chips") {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("FOOD", "PACKAGE", "AIRLINE").forEach { m ->
                         ExpressiveFilterChip(
@@ -851,7 +989,7 @@ fun TestParserScreen(
                 }
             }
 
-            item {
+            item(key = "field_title", contentType = "field") {
                 OutlinedTextField(
                     value = sampleTitle,
                     onValueChange = { sampleTitle = it },
@@ -859,7 +997,7 @@ fun TestParserScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            item {
+            item(key = "field_body", contentType = "field") {
                 OutlinedTextField(
                     value = sampleBody,
                     onValueChange = { sampleBody = it },
@@ -868,7 +1006,7 @@ fun TestParserScreen(
                     modifier = Modifier.fillMaxWidth()
                 )
             }
-            item {
+            item(key = "field_channel", contentType = "field") {
                 OutlinedTextField(
                     value = sampleChannel,
                     onValueChange = { sampleChannel = it },
@@ -878,7 +1016,7 @@ fun TestParserScreen(
                 )
             }
 
-            item {
+            item(key = "btn_classify", contentType = "action") {
                 Button(
                     onClick = {
                         onRunLlmTest(mode, sampleApp, sampleTitle, sampleBody, sampleChannel, false)
@@ -903,7 +1041,7 @@ fun TestParserScreen(
             }
 
             if (llmTestResult != null) {
-                item {
+                item(key = "llm_result", contentType = "result") {
                     val verdict = if (llmTestResult.isLiveUpdate) {
                         "PROMOTE · Stage=${llmTestResult.stage}" +
                             (llmTestResult.etaMinutes?.let { " · ETA=${it}m" }.orEmpty()) +
@@ -927,7 +1065,7 @@ fun TestParserScreen(
                 }
             }
 
-            item {
+            item(key = "btn_preview", contentType = "action") {
                 FilledTonalButton(
                     onClick = { onSendTest(if (mode == "AIRLINE") "METRIC" else "PROGRESS") },
                     modifier = Modifier.fillMaxWidth()
@@ -949,6 +1087,7 @@ fun LocalAiModelScreen(
     onRefreshInstalled: () -> Unit,
     onDownloadPreset: (LocalLlmModelSpec) -> Unit,
     onCancelDownload: () -> Unit,
+    onDismissDownloadError: () -> Unit = {},
     onImportLocalFile: () -> Unit,
     onSelectModel: (String) -> Unit,
     onDeleteModel: (String) -> Unit,
@@ -971,7 +1110,7 @@ fun LocalAiModelScreen(
             verticalArrangement = Arrangement.spacedBy(6.dp)
         ) {
             // Engine status summary card
-            item {
+            item(key = "engine_status", contentType = "summary") {
                 val activeInstalled = installedById[selectedModelId]
                 val statusTitle = when (engineStatus) {
                     is LlmEngineStatus.Ready -> "${engineStatus.modelName} loaded (${engineStatus.backendName})"
@@ -1049,7 +1188,7 @@ fun LocalAiModelScreen(
             // Active download / import / error card
             when (downloadState) {
                 is LlmDownloadState.Downloading -> {
-                    item {
+                    item(key = "dl_progress", contentType = "progress") {
                         Surface(
                             shape = RoundedCornerShape(24.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
@@ -1087,7 +1226,7 @@ fun LocalAiModelScreen(
                     }
                 }
                 is LlmDownloadState.Importing -> {
-                    item {
+                    item(key = "dl_importing", contentType = "progress") {
                         Surface(
                             shape = RoundedCornerShape(24.dp),
                             color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
@@ -1108,18 +1247,27 @@ fun LocalAiModelScreen(
                     }
                 }
                 is LlmDownloadState.Error -> {
-                    item {
+                    item(key = "dl_error", contentType = "error") {
                         Surface(
                             shape = RoundedCornerShape(20.dp),
                             color = MaterialTheme.colorScheme.errorContainer,
                             modifier = Modifier.fillMaxWidth()
                         ) {
-                            Text(
-                                text = downloadState.message,
-                                color = MaterialTheme.colorScheme.onErrorContainer,
-                                style = MaterialTheme.typography.bodySmall,
-                                modifier = Modifier.padding(14.dp)
-                            )
+                            Row(
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.SpaceBetween
+                            ) {
+                                Text(
+                                    text = downloadState.message,
+                                    color = MaterialTheme.colorScheme.onErrorContainer,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    modifier = Modifier.weight(1f)
+                                )
+                                TextButton(onClick = onDismissDownloadError) {
+                                    Text("Dismiss")
+                                }
+                            }
                         }
                     }
                 }
@@ -1127,9 +1275,13 @@ fun LocalAiModelScreen(
             }
 
             // Downloadable free Apache 2.0 models
-            item { ExpressiveSectionLabel("Free offline models (Apache 2.0)") }
+            item(key = "sec_presets", contentType = "section_label") { ExpressiveSectionLabel("Free offline models (Apache 2.0)") }
 
-            items(LocalLlmCatalog.presets.size, key = { LocalLlmCatalog.presets[it].id }) { idx ->
+            items(
+                count = LocalLlmCatalog.presets.size,
+                key = { LocalLlmCatalog.presets[it].id },
+                contentType = { "preset_model" }
+            ) { idx ->
                 val spec = LocalLlmCatalog.presets[idx]
                 val installed = installedById[spec.id]
                 val isSelected = selectedModelId == spec.id && installed != null
@@ -1176,8 +1328,12 @@ fun LocalAiModelScreen(
 
             // Custom imported models
             if (customModels.isNotEmpty()) {
-                item { ExpressiveSectionLabel("Imported local models") }
-                items(customModels.size, key = { customModels[it].id }) { idx ->
+                item(key = "sec_custom", contentType = "section_label") { ExpressiveSectionLabel("Imported local models") }
+                items(
+                    count = customModels.size,
+                    key = { customModels[it].id },
+                    contentType = { "custom_model" }
+                ) { idx ->
                     val m = customModels[idx]
                     val isSelected = selectedModelId == m.id
                     ExpressiveGroupedRow(
@@ -1196,7 +1352,7 @@ fun LocalAiModelScreen(
                 }
             }
 
-            item {
+            item(key = "import_local", contentType = "row") {
                 ExpressiveGroupedRow(
                     position = GroupPosition.SINGLE,
                     title = "Import local .litertlm model",
@@ -1208,9 +1364,9 @@ fun LocalAiModelScreen(
             }
 
             // Compute backend selector
-            item { ExpressiveSectionLabel("Compute acceleration") }
+            item(key = "sec_backend", contentType = "section_label") { ExpressiveSectionLabel("Compute acceleration") }
 
-            item {
+            item(key = "backend_chips", contentType = "chips") {
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)

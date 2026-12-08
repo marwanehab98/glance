@@ -17,7 +17,6 @@ enum class FeatureModule(
     val category: ModuleCategory,
     val channelId: String,
     val channelName: String,
-    val baseNotificationId: Int,
     @param:DrawableRes val notifIconRes: Int,
     val dismissOriginalSubtitle: String? = null
 ) {
@@ -28,7 +27,6 @@ enum class FeatureModule(
         category = ModuleCategory.ENVIRONMENT,
         channelId = "live_weather",
         channelName = "Weather Live Updates",
-        baseNotificationId = 1001,
         notifIconRes = R.drawable.ic_notif_weather
     ),
     AIR_QUALITY(
@@ -38,7 +36,6 @@ enum class FeatureModule(
         category = ModuleCategory.ENVIRONMENT,
         channelId = "live_aqi",
         channelName = "Air Quality Live Updates",
-        baseNotificationId = 1006,
         notifIconRes = R.drawable.ic_notif_aqi
     ),
     SEVERE_ALERTS(
@@ -48,7 +45,6 @@ enum class FeatureModule(
         category = ModuleCategory.ENVIRONMENT,
         channelId = "live_alerts",
         channelName = "Severe Weather Alerts",
-        baseNotificationId = 1007,
         notifIconRes = R.drawable.ic_notif_alert,
         dismissOriginalSubtitle = "Dismiss mirrored Pixel Weather severe alerts"
     ),
@@ -59,7 +55,6 @@ enum class FeatureModule(
         category = ModuleCategory.LIVE_TRACKING,
         channelId = "live_sports",
         channelName = "Sports Live Updates",
-        baseNotificationId = 1004,
         notifIconRes = R.drawable.ic_notif_sports
     ),
     FINANCE(
@@ -69,7 +64,6 @@ enum class FeatureModule(
         category = ModuleCategory.LIVE_TRACKING,
         channelId = "live_finance",
         channelName = "Finance Live Updates",
-        baseNotificationId = 1005,
         notifIconRes = R.drawable.ic_notif_finance
     ),
     TRAVEL(
@@ -79,7 +73,6 @@ enum class FeatureModule(
         category = ModuleCategory.LIVE_TRACKING,
         channelId = "live_travel",
         channelName = "Travel Live Updates",
-        baseNotificationId = 1016,
         notifIconRes = R.drawable.ic_notif_flight,
         dismissOriginalSubtitle = "Dismiss watched airline gate & delay alerts"
     ),
@@ -90,7 +83,6 @@ enum class FeatureModule(
         category = ModuleCategory.SCHEDULE_ORDERS,
         channelId = "live_upcoming",
         channelName = "Upcoming Events Live Updates",
-        baseNotificationId = 1009,
         notifIconRes = R.drawable.ic_notif_calendar,
         dismissOriginalSubtitle = "Dismiss mirrored Tasks & Calendar reminders"
     ),
@@ -101,7 +93,6 @@ enum class FeatureModule(
         category = ModuleCategory.SCHEDULE_ORDERS,
         channelId = "live_food",
         channelName = "Food Order Live Updates",
-        baseNotificationId = 1011,
         notifIconRes = R.drawable.ic_notif_food,
         dismissOriginalSubtitle = "Dismiss watched delivery app alerts after promotion"
     ),
@@ -112,7 +103,6 @@ enum class FeatureModule(
         category = ModuleCategory.SCHEDULE_ORDERS,
         channelId = "live_packages",
         channelName = "Package Delivery Live Updates",
-        baseNotificationId = 1012,
         notifIconRes = R.drawable.ic_notif_package,
         dismissOriginalSubtitle = "Dismiss watched courier alerts after promotion"
     ),
@@ -123,7 +113,6 @@ enum class FeatureModule(
         category = ModuleCategory.SCHEDULE_ORDERS,
         channelId = "live_bedtime",
         channelName = "Bedtime Live Updates",
-        baseNotificationId = 1017,
         notifIconRes = R.drawable.ic_notif_bedtime,
         dismissOriginalSubtitle = "Dismiss Google Clock bedtime reminders"
     ),
@@ -134,7 +123,6 @@ enum class FeatureModule(
         category = ModuleCategory.DEVICE,
         channelId = "live_bluetooth",
         channelName = "Connected Devices Live Updates",
-        baseNotificationId = 1021,
         notifIconRes = R.drawable.ic_notif_bluetooth,
         dismissOriginalSubtitle = "Dismiss companion earbud battery alerts"
     ),
@@ -145,9 +133,23 @@ enum class FeatureModule(
         category = ModuleCategory.DEVICE,
         channelId = "live_flashlight",
         channelName = "Flashlight Live Updates",
-        baseNotificationId = 1024,
         notifIconRes = R.drawable.ic_notif_flashlight
     );
+
+    /** Disjoint 100-slot notification ID namespace per module (1100..2299). */
+    val baseNotificationId: Int
+        get() = 1100 + ordinal * 100
+
+    /** Dedicated slot for mirrored external-app alerts so local workers never erase them. */
+    val mirroredNotificationId: Int
+        get() = baseNotificationId + 99
+
+    /** Deterministic dynamic slot inside this module's exclusive block (base+1..base+98). */
+    fun notificationIdFor(slotKey: String): Int =
+        baseNotificationId + 1 + ((slotKey.hashCode() and 0x7FFFFFFF) % 98)
+
+    fun ownsNotificationId(id: Int): Boolean =
+        id in baseNotificationId until (baseNotificationId + 100)
 
     val usesNotificationListener: Boolean
         get() = dismissOriginalSubtitle != null

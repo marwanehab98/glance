@@ -1,10 +1,14 @@
 package com.liveglance.app.engine.finance
 
+import android.util.Log
+import androidx.compose.runtime.Immutable
+import com.liveglance.app.core.network.ApiResult
 import com.liveglance.app.core.network.HttpClient
 import kotlinx.serialization.Serializable
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
+import java.util.Locale
 
 @Serializable
 data class YahooChartResponse(
@@ -39,6 +43,7 @@ data class YahooSearchResponse(
     val quotes: List<YahooSearchQuote> = emptyList()
 )
 
+@Immutable
 @Serializable
 data class YahooSearchQuote(
     val symbol: String = "",
@@ -65,7 +70,7 @@ object YahooFinanceClient {
         client: OkHttpClient = HttpClient.okHttp,
         baseUrl: String = DEFAULT_BASE_URL
     ): TickerQuote? = runCatching {
-        val encoded = URLEncoder.encode(symbol.trim().uppercase(), "UTF-8")
+        val encoded = URLEncoder.encode(symbol.trim().uppercase(Locale.ROOT), "UTF-8")
         val url = "$baseUrl/v8/finance/chart/$encoded?interval=1d&range=2d"
         client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
             if (!resp.isSuccessful) return null
@@ -78,8 +83,8 @@ object YahooFinanceClient {
             }
             val pct = if (prev > 0.0) ((meta.regularMarketPrice - prev) / prev) * 100.0 else 0.0
             TickerQuote(
-                symbol = meta.symbol.ifBlank { symbol.uppercase() },
-                displayName = meta.shortName.ifBlank { meta.longName.ifBlank { symbol.uppercase() } },
+                symbol = meta.symbol.ifBlank { symbol.uppercase(Locale.ROOT) },
+                displayName = meta.shortName.ifBlank { meta.longName.ifBlank { symbol.uppercase(Locale.ROOT) } },
                 price = meta.regularMarketPrice,
                 previousClose = prev,
                 changePercent = pct,
@@ -92,14 +97,35 @@ object YahooFinanceClient {
         query: String,
         client: OkHttpClient = HttpClient.okHttp,
         baseUrl: String = DEFAULT_BASE_URL
-    ): List<YahooSearchQuote> = runCatching {
-        if (query.isBlank()) return emptyList()
-        val encoded = URLEncoder.encode(query.trim(), "UTF-8")
-        val url = "$baseUrl/v1/finance/search?q=$encoded&quotesCount=10&newsCount=0"
-        client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
-            HttpClient.json.decodeFromString<YahooSearchResponse>(resp.body.string())
-                .quotes.filter { it.symbol.isNotBlank() }
+    ): List<YahooSearchQuote> = when (val res = searchTickersResult(query, client, baseUrl)) {
+        is ApiResult.Success -> res.data
+        else -> emptyList()
+    }
+
+    fun searchTickersResult(
+        query: String,
+        client: OkHttpClient = HttpClient.okHttp,
+        baseUrl: String = DEFAULT_BASE_URL
+    ): ApiResult<List<YahooSearchQuote>> = try {
+        if (query.isBlank()) {
+            ApiResult.Success(emptyList())
+        } else {
+            val encoded = URLEncoder.encode(query.trim(), "UTF-8")
+            val url = "$baseUrl/v1/finance/search?q=$encoded&quotesCount=10&newsCount=0"
+            client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    ApiResult.HttpError(resp.code, "Finance search failed (HTTP ${resp.code})")
+                } else {
+                    val quotes = HttpClient.json.decodeFromString<YahooSearchResponse>(resp.body.string())
+                        .quotes
+                        .filter { it.symbol.isNotBlank() }
+                        .distinctBy { it.symbol }
+                    ApiResult.Success(quotes)
+                }
+            }
         }
-    }.getOrDefault(emptyList())
+    } catch (e: Exception) {
+        Log.w("YahooFinanceClient", "searchTickers failed: ${e.message}")
+        ApiResult.NetworkError(e.message ?: "Network error searching tickers")
+    }
 }

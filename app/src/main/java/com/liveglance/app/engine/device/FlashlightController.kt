@@ -6,7 +6,9 @@ import android.content.Intent
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
+import android.util.Log
+import androidx.compose.runtime.Immutable
 import com.liveglance.app.FlashlightSliderActivity
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.PreferencesStore
@@ -17,18 +19,22 @@ import com.liveglance.app.core.liveupdate.LiveUpdateActionReceiver
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
+@Immutable
 data class TorchState(
     val isOn: Boolean = false,
     val currentLevel: Int = 1,
@@ -63,9 +69,21 @@ data class TorchState(
 }
 
 object FlashlightController {
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private const val TAG = "FlashlightController"
+    private data class CameraTorchSpec(val maxLevel: Int, val defaultLevel: Int)
+    private data class StrengthCommand(val appContext: Context, val level: Int, val immediate: Boolean)
+
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Uncaught FlashlightController coroutine exception", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val stateGeneration = AtomicLong(0L)
+    private val specCache = ConcurrentHashMap<String, CameraTorchSpec>()
+    private val strengthCommands = Channel<StrengthCommand>(Channel.CONFLATED)
+
     @Volatile private var callback: CameraManager.TorchCallback? = null
+    @Volatile private var callbackThread: HandlerThread? = null
+    @Volatile private var cachedRearFlashCameraId: String? = null
     @Volatile private var activeCameraId: String? = null
     @Volatile private var torchStartedAtMs: Long = 0L
     @Volatile private var lastKnownLevel: Int = 0
@@ -74,12 +92,25 @@ object FlashlightController {
     private val _torchState = MutableStateFlow(TorchState())
     val torchState: StateFlow<TorchState> = _torchState.asStateFlow()
 
+    init {
+        scope.launch {
+            for (cmd in strengthCommands) {
+                setStrengthLevel(cmd.appContext, cmd.level, publishImmediately = cmd.immediate)
+            }
+        }
+    }
+
+    @Synchronized
     fun register(context: Context) {
         if (callback != null) return
         val appContext = context.applicationContext
         val cm = appContext.getSystemService(CameraManager::class.java) ?: return
 
-        refreshState(appContext)
+        scope.launch { refreshState(appContext) }
+
+        val thread = HandlerThread("Glance-TorchCallback").apply { start() }
+        callbackThread = thread
+        val bgHandler = Handler(thread.looper)
 
         val cb = object : CameraManager.TorchCallback() {
             override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
@@ -101,7 +132,7 @@ object FlashlightController {
                         pendingPublishJob?.cancel()
                         val state = readTorchState(cm, cameraId, isOn = false)
                         _torchState.value = state
-                        LiveUpdatePublisher(appContext).cancelModule(FeatureModule.FLASHLIGHT)
+                        LiveUpdatePublisher(appContext).cancelModuleAsync(FeatureModule.FLASHLIGHT)
                     }
                 }
             }
@@ -128,16 +159,47 @@ object FlashlightController {
             }
         }
         callback = cb
-        runCatching { cm.registerTorchCallback(cb, Handler(Looper.getMainLooper())) }
+        runCatching { cm.registerTorchCallback(cb, bgHandler) }
     }
 
+    @Synchronized
     fun unregister(context: Context) {
         val cb = callback ?: return
         callback = null
         stateGeneration.incrementAndGet()
         pendingPublishJob?.cancel()
-        val cm = context.applicationContext.getSystemService(CameraManager::class.java) ?: return
-        runCatching { cm.unregisterTorchCallback(cb) }
+        val cm = context.applicationContext.getSystemService(CameraManager::class.java)
+        if (cm != null) {
+            runCatching { cm.unregisterTorchCallback(cb) }
+        }
+        callbackThread?.quitSafely()
+        callbackThread = null
+    }
+
+    fun dispatchRefreshState(context: Context) {
+        val appContext = context.applicationContext
+        scope.launch {
+            register(appContext)
+            refreshState(appContext)
+        }
+    }
+
+    fun dispatchTurnOn(context: Context, level: Int? = null) {
+        val appContext = context.applicationContext
+        scope.launch { turnOn(appContext, level) }
+    }
+
+    fun dispatchTurnOff(context: Context) {
+        val appContext = context.applicationContext
+        scope.launch { turnOff(appContext) }
+    }
+
+    fun dispatchSetStrengthLevel(context: Context, level: Int, publishImmediately: Boolean = false) {
+        val appContext = context.applicationContext
+        val prev = _torchState.value
+        val clamped = level.coerceIn(1, prev.maxLevel.coerceAtLeast(1))
+        _torchState.value = prev.copy(isOn = true, currentLevel = clamped)
+        strengthCommands.trySend(StrengthCommand(appContext, clamped, publishImmediately))
     }
 
     fun refreshState(context: Context): TorchState {
@@ -185,7 +247,7 @@ object FlashlightController {
             pendingPublishJob?.cancel()
             cm.setTorchMode(camId, false)
             _torchState.value = readTorchState(cm, camId, isOn = false)
-            LiveUpdatePublisher(appContext).cancelModule(FeatureModule.FLASHLIGHT)
+            LiveUpdatePublisher(appContext).cancelModuleAsync(FeatureModule.FLASHLIGHT)
             true
         }.getOrDefault(false)
     }
@@ -399,25 +461,35 @@ object FlashlightController {
         )
     }
 
-    private fun readMaxLevel(cm: CameraManager, camId: String): Int = runCatching {
-        (cm.getCameraCharacteristics(camId)
-            .get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1).coerceAtLeast(1)
-    }.getOrDefault(1)
+    private fun readCameraSpec(cm: CameraManager, camId: String): CameraTorchSpec {
+        specCache[camId]?.let { return it }
+        val spec = runCatching {
+            val chars = cm.getCameraCharacteristics(camId)
+            val max = (chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_MAXIMUM_LEVEL) ?: 1).coerceAtLeast(1)
+            val def = (chars.get(CameraCharacteristics.FLASH_INFO_STRENGTH_DEFAULT_LEVEL) ?: max).coerceIn(1, max)
+            CameraTorchSpec(maxLevel = max, defaultLevel = def)
+        }.getOrDefault(CameraTorchSpec(1, 1))
+        specCache[camId] = spec
+        return spec
+    }
 
-    private fun readDefaultLevel(cm: CameraManager, camId: String, maxLevel: Int): Int = runCatching {
-        (cm.getCameraCharacteristics(camId)
-            .get(CameraCharacteristics.FLASH_INFO_STRENGTH_DEFAULT_LEVEL) ?: maxLevel)
-            .coerceIn(1, maxLevel)
-    }.getOrDefault(maxLevel)
+    private fun readMaxLevel(cm: CameraManager, camId: String): Int =
+        readCameraSpec(cm, camId).maxLevel
 
-    private fun findRearFlashCameraId(cm: CameraManager): String? = runCatching {
-        cm.cameraIdList.firstOrNull { id ->
-            val chars = cm.getCameraCharacteristics(id)
-            val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-            val facing = chars.get(CameraCharacteristics.LENS_FACING)
-            hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK
-        } ?: cm.cameraIdList.firstOrNull { id ->
-            cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
-        }
-    }.getOrNull()
+    private fun readDefaultLevel(cm: CameraManager, camId: String, maxLevel: Int): Int =
+        readCameraSpec(cm, camId).defaultLevel.coerceIn(1, maxLevel)
+
+    private fun findRearFlashCameraId(cm: CameraManager): String? {
+        cachedRearFlashCameraId?.let { return it }
+        return runCatching {
+            cm.cameraIdList.firstOrNull { id ->
+                val chars = cm.getCameraCharacteristics(id)
+                val hasFlash = chars.get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+                val facing = chars.get(CameraCharacteristics.LENS_FACING)
+                hasFlash && facing == CameraCharacteristics.LENS_FACING_BACK
+            } ?: cm.cameraIdList.firstOrNull { id ->
+                cm.getCameraCharacteristics(id).get(CameraCharacteristics.FLASH_INFO_AVAILABLE) == true
+            }
+        }.getOrNull()?.also { cachedRearFlashCameraId = it }
+    }
 }

@@ -8,6 +8,9 @@ import androidx.room.OnConflictStrategy
 import androidx.room.Query
 import androidx.room.Room
 import androidx.room.RoomDatabase
+import androidx.room.Transaction
+import androidx.room.migration.Migration
+import androidx.sqlite.db.SupportSQLiteDatabase
 import kotlinx.coroutines.flow.Flow
 
 @Dao
@@ -23,6 +26,12 @@ interface SportsTeamDao {
 
     @Query("DELETE FROM sports_teams WHERE id = :id")
     suspend fun deleteById(id: String)
+
+    @Transaction
+    suspend fun replaceTeams(deleteIds: List<String>, replacement: SportsTeamEntity) {
+        deleteIds.forEach { deleteById(it) }
+        upsert(replacement)
+    }
 }
 
 @Dao
@@ -51,11 +60,14 @@ interface WatchedAppDao {
     @Query("SELECT * FROM watched_apps WHERE category = :category")
     suspend fun getByCategory(category: String): List<WatchedAppEntity>
 
-    @Query("SELECT * FROM watched_apps WHERE packageName = :pkg LIMIT 1")
-    suspend fun findByPackage(pkg: String): WatchedAppEntity?
+    @Query("SELECT * FROM watched_apps WHERE packageName = :pkg")
+    suspend fun findByPackage(pkg: String): List<WatchedAppEntity>
 
     @Insert(onConflict = OnConflictStrategy.REPLACE)
     suspend fun upsert(app: WatchedAppEntity)
+
+    @Query("DELETE FROM watched_apps WHERE packageName = :pkg AND category = :category")
+    suspend fun deleteByPackageAndCategory(pkg: String, category: String)
 
     @Query("DELETE FROM watched_apps WHERE packageName = :pkg")
     suspend fun deleteByPackage(pkg: String)
@@ -98,6 +110,12 @@ interface ActivityLogDao {
 
     @Query("DELETE FROM activity_logs")
     suspend fun clearAll()
+
+    @Query(
+        "DELETE FROM activity_logs WHERE id NOT IN " +
+            "(SELECT id FROM activity_logs ORDER BY timestampMs DESC LIMIT 500)"
+    )
+    suspend fun pruneOld()
 }
 
 @Dao
@@ -121,7 +139,7 @@ interface DismissedAlertDao {
         ActivityLogEntity::class,
         DismissedAlertEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -133,6 +151,29 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun dismissedAlertDao(): DismissedAlertDao
 
     companion object {
+        val MIGRATION_1_2 = object : Migration(1, 2) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    """
+                    CREATE TABLE IF NOT EXISTS `watched_apps_new` (
+                        `packageName` TEXT NOT NULL,
+                        `appName` TEXT NOT NULL,
+                        `category` TEXT NOT NULL,
+                        PRIMARY KEY(`packageName`, `category`)
+                    )
+                    """.trimIndent()
+                )
+                db.execSQL(
+                    """
+                    INSERT OR REPLACE INTO `watched_apps_new` (`packageName`, `appName`, `category`)
+                    SELECT `packageName`, `appName`, `category` FROM `watched_apps`
+                    """.trimIndent()
+                )
+                db.execSQL("DROP TABLE `watched_apps`")
+                db.execSQL("ALTER TABLE `watched_apps_new` RENAME TO `watched_apps`")
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -142,7 +183,10 @@ abstract class AppDatabase : RoomDatabase() {
                     context.applicationContext,
                     AppDatabase::class.java,
                     "liveglance.db"
-                ).build().also { INSTANCE = it }
+                )
+                    .addMigrations(MIGRATION_1_2)
+                    .build()
+                    .also { INSTANCE = it }
             }
         }
     }

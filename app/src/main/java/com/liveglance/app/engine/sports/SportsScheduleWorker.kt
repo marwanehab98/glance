@@ -1,7 +1,6 @@
 package com.liveglance.app.engine.sports
 
 import android.content.Context
-import android.content.Intent
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.liveglance.app.R
@@ -14,6 +13,9 @@ import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
 import com.liveglance.app.core.liveupdate.ProgressPointSpec
 import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
+import com.liveglance.app.engine.calendar.CalendarEngine
+import com.liveglance.app.engine.calendar.ScheduleAlarmReceiver
+import java.util.Locale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -35,11 +37,19 @@ class SportsScheduleWorker(
         val hasLiveOrImminent = pollTeamsAndPublish(publisher, teams, baseUrl)
 
         if (hasLiveOrImminent && inputData.getBoolean(KEY_START_LIVE_SERVICE, true)) {
-            runCatching {
-                applicationContext.startForegroundService(
-                    Intent(applicationContext, LiveMatchService::class.java)
-                )
-            }
+            // Android 16/17-safe background polling: chain exact alarm ticks instead of background dataSync FGS
+            CalendarEngine.scheduleExactAlarm(
+                context = applicationContext,
+                reqCode = CalendarEngine.REQ_SPORTS_LIVE,
+                action = ScheduleAlarmReceiver.ACTION_SYNC_SPORTS_LIVE,
+                triggerAtMs = System.currentTimeMillis() + LIVE_POLL_INTERVAL_MS
+            )
+        } else {
+            CalendarEngine.cancelAlarm(
+                context = applicationContext,
+                reqCode = CalendarEngine.REQ_SPORTS_LIVE,
+                action = ScheduleAlarmReceiver.ACTION_SYNC_SPORTS_LIVE
+            )
         }
 
         Result.success()
@@ -48,6 +58,7 @@ class SportsScheduleWorker(
     companion object {
         const val KEY_ESPN_BASE_URL = "espn_base_url"
         const val KEY_START_LIVE_SERVICE = "start_live_service"
+        const val LIVE_POLL_INTERVAL_MS = 60_000L
 
         /**
          * Polls ESPN scoreboards (using soccer/all/scoreboard + soccer/all/teams/{id} for all-competitions
@@ -63,9 +74,9 @@ class SportsScheduleWorker(
             val seenEventIds = mutableSetOf<String>()
 
             // Deduplicate followed teams by (sport, espnTeamId) and group soccer under "all"
-            val uniqueTeams = teams.distinctBy { "${it.sport.lowercase()}:${it.espnTeamId}" }
+            val uniqueTeams = teams.distinctBy { "${it.sport.lowercase(Locale.ROOT)}:${it.espnTeamId}" }
             val byGroup = uniqueTeams.groupBy { team ->
-                val sport = team.sport.lowercase()
+                val sport = team.sport.lowercase(Locale.ROOT)
                 sport to EspnClient.normalizedLeagueForStorage(sport, team.league)
             }
 
@@ -115,13 +126,17 @@ class SportsScheduleWorker(
             val awayCrest = runCatching {
                 SportsBadgeRenderer.renderTeamCrest(match.awayLogoUrl, match.awayAbbr, match.awayColorHex, awayColor)
             }.getOrNull()
-            val dualBadge = runCatching { SportsBadgeRenderer.renderMatchBadge(match) }.getOrNull()
+            val dualBadge = if (homeCrest != null && awayCrest != null) {
+                runCatching { SportsBadgeRenderer.compositePreRenderedCrests(homeCrest, awayCrest) }.getOrNull()
+            } else {
+                runCatching { SportsBadgeRenderer.renderMatchBadge(match) }.getOrNull()
+            }
             val sub = match.competitionName.takeIf { it.isNotBlank() }?.take(24) ?: "Kickoff"
 
             publisher.publish(
                 LiveUpdateRequest(
                     module = FeatureModule.SPORTS,
-                    notificationId = FeatureModule.SPORTS.baseNotificationId + (match.eventId.hashCode() and 0x1F),
+                    notificationId = FeatureModule.SPORTS.notificationIdFor(match.eventId),
                     dedupKey = "sport_pre_${match.eventId}",
                     title = "${match.homeName} vs ${match.awayName}",
                     subText = sub,
@@ -163,7 +178,11 @@ class SportsScheduleWorker(
             val awayCrest = runCatching {
                 SportsBadgeRenderer.renderTeamCrest(match.awayLogoUrl, match.awayAbbr, match.awayColorHex, awayColor)
             }.getOrNull()
-            val dualBadge = runCatching { SportsBadgeRenderer.renderMatchBadge(match) }.getOrNull()
+            val dualBadge = if (homeCrest != null && awayCrest != null) {
+                runCatching { SportsBadgeRenderer.compositePreRenderedCrests(homeCrest, awayCrest) }.getOrNull()
+            } else {
+                runCatching { SportsBadgeRenderer.renderMatchBadge(match) }.getOrNull()
+            }
             val matchProgress = SportsBadgeRenderer.estimateMatchProgress(match.state, match.shortDetail)
             val statusLine = if (match.state == "in") {
                 "${match.shortDetail.ifBlank { "Live" }} · ${match.homeAbbr} ${match.homeScore}–${match.awayScore} ${match.awayAbbr}"
@@ -176,7 +195,7 @@ class SportsScheduleWorker(
             publisher.publish(
                 LiveUpdateRequest(
                     module = FeatureModule.SPORTS,
-                    notificationId = FeatureModule.SPORTS.baseNotificationId + (match.eventId.hashCode() and 0x1F),
+                    notificationId = FeatureModule.SPORTS.notificationIdFor(match.eventId),
                     dedupKey = "sport_${match.eventId}_${match.state}",
                     title = "${match.homeName} ${match.homeScore} – ${match.awayScore} ${match.awayName}",
                     subText = sub,
@@ -195,7 +214,7 @@ class SportsScheduleWorker(
                         trackerIconRes = R.drawable.ic_notif_sports
                     )
                 ),
-                bypassDismissCheck = match.state == "in"
+                bypassDismissCheck = false
             )
         }
     }

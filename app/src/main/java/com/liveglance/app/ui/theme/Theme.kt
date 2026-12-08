@@ -10,6 +10,9 @@ import androidx.compose.material3.dynamicDarkColorScheme
 import androidx.compose.material3.dynamicLightColorScheme
 import androidx.compose.material3.expressiveLightColorScheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
@@ -62,6 +65,8 @@ private val FallbackDarkColors = darkColorScheme(
     surfaceContainerHigh = Color(0xFF282B3A)
 )
 
+private val LocalIsDarkTheme = staticCompositionLocalOf { false }
+
 /**
  * System wallpaper-tinted canvas matching Pixel Settings / Material 3 Expressive surfaces.
  */
@@ -73,7 +78,7 @@ fun glancePageBackground(): Color = MaterialTheme.colorScheme.surfaceContainer
  * surfaceContainerHigh in dark mode, surfaceContainerLowest in light mode.
  */
 @Composable
-fun glanceCardBackground(): Color = if (isSystemInDarkTheme()) {
+fun glanceCardBackground(): Color = if (LocalIsDarkTheme.current) {
     MaterialTheme.colorScheme.surfaceContainerHigh
 } else {
     MaterialTheme.colorScheme.surfaceContainerLowest
@@ -87,17 +92,21 @@ fun LiveGlanceTheme(
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val colorScheme = when {
-        dynamicColor -> {
-            if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+    val colorScheme = remember(context, darkTheme, dynamicColor) {
+        when {
+            dynamicColor -> {
+                if (darkTheme) dynamicDarkColorScheme(context) else dynamicLightColorScheme(context)
+            }
+            darkTheme -> FallbackDarkColors
+            else -> FallbackLightColors
         }
-        darkTheme -> FallbackDarkColors
-        else -> FallbackLightColors
     }
 
-    MaterialExpressiveTheme(
-        colorScheme = colorScheme,
-        motionScheme = MotionScheme.expressive(),
-        content = content
-    )
+    CompositionLocalProvider(LocalIsDarkTheme provides darkTheme) {
+        MaterialExpressiveTheme(
+            colorScheme = colorScheme,
+            motionScheme = MotionScheme.expressive(),
+            content = content
+        )
+    }
 }

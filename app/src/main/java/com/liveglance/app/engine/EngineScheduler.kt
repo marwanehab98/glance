@@ -9,17 +9,17 @@ import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
+import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
+import com.liveglance.app.core.liveupdate.goAsyncWithTimeout
 import com.liveglance.app.engine.calendar.CalendarEngine
+import com.liveglance.app.engine.calendar.ScheduleAlarmReceiver
 import com.liveglance.app.engine.device.DeviceMonitorService
 import com.liveglance.app.engine.finance.FinanceWorker
 import com.liveglance.app.engine.sports.SportsScheduleWorker
 import com.liveglance.app.engine.weather.WeatherWorker
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
@@ -32,7 +32,10 @@ object EngineScheduler {
         .setRequiredNetworkType(NetworkType.CONNECTED)
         .build()
 
-    suspend fun syncAllSchedules(context: Context) {
+    suspend fun syncAllSchedules(
+        context: Context,
+        allowForegroundServiceStart: Boolean = false
+    ) {
         val appContext = context.applicationContext
         val settings = PreferencesStore(appContext).currentSettings()
         val wm = runCatching { WorkManager.getInstance(appContext) }.getOrNull()
@@ -63,6 +66,7 @@ object EngineScheduler {
             wm?.enqueueUniquePeriodicWork(WORK_SPORTS, ExistingPeriodicWorkPolicy.UPDATE, req)
         } else {
             wm?.cancelUniqueWork(WORK_SPORTS)
+            CalendarEngine.cancelAlarm(appContext, CalendarEngine.REQ_SPORTS_LIVE, ScheduleAlarmReceiver.ACTION_SYNC_SPORTS_LIVE)
             publisher.cancelModule(FeatureModule.SPORTS)
         }
 
@@ -84,13 +88,16 @@ object EngineScheduler {
         ) {
             CalendarEngine.syncAndPublish(appContext)
         } else {
+            CalendarEngine.cancelAlarm(appContext, CalendarEngine.REQ_CALENDAR, ScheduleAlarmReceiver.ACTION_SYNC_CALENDAR)
+            CalendarEngine.cancelAlarm(appContext, CalendarEngine.REQ_BEDTIME, ScheduleAlarmReceiver.ACTION_SYNC_BEDTIME)
+            CalendarEngine.cancelAlarm(appContext, CalendarEngine.REQ_FLIGHT, ScheduleAlarmReceiver.ACTION_SYNC_FLIGHT)
             publisher.cancelModule(FeatureModule.UPCOMING)
             publisher.cancelModule(FeatureModule.TRAVEL)
             publisher.cancelModule(FeatureModule.BEDTIME)
         }
 
         // #21 Connected devices & #24 Flashlight
-        DeviceMonitorService.syncState(appContext)
+        DeviceMonitorService.syncState(appContext, allowForegroundStart = allowForegroundServiceStart)
     }
 
     fun triggerImmediateRefresh(context: Context) {
@@ -99,7 +106,7 @@ object EngineScheduler {
         wm.enqueue(OneTimeWorkRequestBuilder<WeatherWorker>().setConstraints(networkConstraints).build())
         wm.enqueue(OneTimeWorkRequestBuilder<SportsScheduleWorker>().setConstraints(networkConstraints).build())
         wm.enqueue(OneTimeWorkRequestBuilder<FinanceWorker>().setConstraints(networkConstraints).build())
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
+        LiveGlanceApp.appScope.launch {
             CalendarEngine.syncAndPublish(appContext)
         }
     }
@@ -110,13 +117,9 @@ class BootRescheduleReceiver : BroadcastReceiver() {
         if (intent.action != Intent.ACTION_BOOT_COMPLETED &&
             intent.action != Intent.ACTION_MY_PACKAGE_REPLACED
         ) return
-        val pending = goAsync()
-        CoroutineScope(SupervisorJob() + Dispatchers.IO).launch {
-            try {
-                EngineScheduler.syncAllSchedules(context.applicationContext)
-            } finally {
-                pending.finish()
-            }
+        val appContext = context.applicationContext
+        goAsyncWithTimeout(tag = "BootRescheduleReceiver") {
+            EngineScheduler.syncAllSchedules(appContext)
         }
     }
 }

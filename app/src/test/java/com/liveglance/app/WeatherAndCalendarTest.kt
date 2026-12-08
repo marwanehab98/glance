@@ -201,4 +201,45 @@ class WeatherAndCalendarTest {
         )
         assertNull(evalHoliday.activeDecision)
     }
+
+    @Test
+    fun smartWeatherAlignsFullDayMinutely15TimestampsToCurrentTime() {
+        val startOfDay = java.time.LocalDateTime.of(2026, 12, 8, 0, 0)
+        val times = (0 until 192).map { idx -> startOfDay.plusMinutes(idx * 15L).toString() }
+        // Heavy rain ONLY at 00:30–01:30 AM (slots 2..5), dry all afternoon
+        val midnightRainOnly = DoubleArray(192) { idx -> if (idx in 2..5) 2.5 else 0.0 }.toList()
+        val forecastDryAfternoon = OpenMeteoForecastResponse(
+            current = CurrentWeather(temperature2m = 22.0, apparentTemperature = 22.0, precipitation = 0.0),
+            minutely15 = Minutely15Data(time = times, precipitation = midnightRainOnly)
+        )
+        val twoPm = java.time.LocalDateTime.of(2026, 12, 8, 14, 0)
+        assertEquals(
+            SmartWeatherDecision.None,
+            WeatherEvaluator.evaluateSmartWeather(
+                forecast = forecastDryAfternoon,
+                useFahrenheit = false,
+                localHour = 14,
+                dateKey = "2026-12-08",
+                nowLocalDateTime = twoPm
+            )
+        )
+
+        // Rain arriving at 14:30 (slot 58 = 14*4 + 2) for 30 minutes
+        val afternoonRain = DoubleArray(192) { idx -> if (idx in 58..59) 1.8 else 0.0 }.toList()
+        val forecastAfternoonRain = OpenMeteoForecastResponse(
+            current = CurrentWeather(temperature2m = 19.0, apparentTemperature = 18.0, precipitation = 0.0),
+            minutely15 = Minutely15Data(time = times, precipitation = afternoonRain)
+        )
+        val decision = WeatherEvaluator.evaluateSmartWeather(
+            forecast = forecastAfternoonRain,
+            useFahrenheit = false,
+            localHour = 14,
+            dateKey = "2026-12-08",
+            nowLocalDateTime = twoPm
+        )
+        assertTrue(decision is SmartWeatherDecision.RainIncoming)
+        val incoming = decision as SmartWeatherDecision.RainIncoming
+        assertEquals(30, incoming.startsInMinutes)
+        assertEquals(30, incoming.durationMinutes)
+    }
 }

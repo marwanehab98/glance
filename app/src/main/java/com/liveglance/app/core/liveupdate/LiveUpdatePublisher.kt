@@ -11,16 +11,20 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
+import android.util.Log
 import androidx.core.content.ContextCompat
+import androidx.room.withTransaction
+import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.MainActivity
 import com.liveglance.app.core.data.ActivityLogEntity
 import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.FeatureModule
-import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.time.Instant
+import java.util.Locale
 
 data class PublishResult(
     val posted: Boolean,
@@ -30,12 +34,13 @@ data class PublishResult(
 )
 
 class LiveUpdatePublisher(
-    private val context: Context,
-    private val db: AppDatabase = AppDatabase.getInstance(context)
+    context: Context,
+    private val db: AppDatabase = AppDatabase.getInstance(context.applicationContext),
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
+    private val appContext: Context = context.applicationContext
     private val notificationManager: NotificationManager =
-        context.getSystemService(NotificationManager::class.java)
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        appContext.getSystemService(NotificationManager::class.java)
 
     fun ensureChannels(force: Boolean = false) {
         if (channelsInitialized && !force) return
@@ -58,17 +63,12 @@ class LiveUpdatePublisher(
         channelsInitialized = true
     }
 
-    companion object {
-        @Volatile
-        private var channelsInitialized = false
-    }
-
     fun canPostPromotedNotifications(): Boolean =
         runCatching { notificationManager.canPostPromotedNotifications() }.getOrDefault(false)
 
     fun hasNotificationPermission(): Boolean =
         ContextCompat.checkSelfPermission(
-            context,
+            appContext,
             Manifest.permission.POST_NOTIFICATIONS
         ) == PackageManager.PERMISSION_GRANTED
 
@@ -83,6 +83,17 @@ class LiveUpdatePublisher(
         bypassDismissCheck: Boolean = false
     ): PublishResult {
         ensureChannels()
+
+        val validationIssues = LiveUpdateValidator.validate(request)
+        if (validationIssues.isNotEmpty()) {
+            Log.w(TAG, "Invalid LiveUpdateRequest for ${request.module.key}: $validationIssues")
+            return PublishResult(
+                posted = false,
+                promotableCharacteristics = false,
+                systemAllowsPromotion = canPostPromotedNotifications(),
+                skippedReason = validationIssues.joinToString("; ")
+            )
+        }
 
         if (!bypassDismissCheck && isDismissed(request.dedupKey)) {
             return PublishResult(
@@ -123,21 +134,24 @@ class LiveUpdatePublisher(
         val chipLabel = LiveUpdateValidator.sanitizeChipText(request.shortChipText)
             ?: if (request.usesChronometer) "Live" else ""
 
-        scope.launch {
-            db.activityLogDao().markInactiveByNotificationId(request.notificationId)
-            db.activityLogDao().insert(
-                ActivityLogEntity(
-                    moduleKey = request.module.key,
-                    title = request.title,
-                    body = bodyPreview,
-                    chipText = chipLabel,
-                    templateType = templateName,
-                    sourceApp = request.sourceApp,
-                    timestampMs = System.currentTimeMillis(),
-                    active = true,
-                    notificationId = request.notificationId
+        withContext(ioDispatcher) {
+            db.withTransaction {
+                db.activityLogDao().markInactiveByNotificationId(request.notificationId)
+                db.activityLogDao().insert(
+                    ActivityLogEntity(
+                        moduleKey = request.module.key,
+                        title = request.title,
+                        body = bodyPreview,
+                        chipText = chipLabel,
+                        templateType = templateName,
+                        sourceApp = request.sourceApp,
+                        timestampMs = System.currentTimeMillis(),
+                        active = true,
+                        notificationId = request.notificationId
+                    )
                 )
-            )
+                db.activityLogDao().pruneOld()
+            }
         }
 
         return PublishResult(
@@ -147,23 +161,40 @@ class LiveUpdatePublisher(
         )
     }
 
-    fun cancel(notificationId: Int) {
+    suspend fun cancel(notificationId: Int) {
         notificationManager.cancel(notificationId)
-        scope.launch {
+        withContext(ioDispatcher) {
             db.activityLogDao().markInactiveByNotificationId(notificationId)
         }
     }
 
-    fun cancelModule(module: FeatureModule) {
+    suspend fun cancelModule(module: FeatureModule) {
         notificationManager.cancel(module.baseNotificationId)
-        scope.launch {
+        runCatching {
+            notificationManager.activeNotifications
+                .filter { module.ownsNotificationId(it.id) }
+                .forEach { notificationManager.cancel(it.id) }
+        }
+        withContext(ioDispatcher) {
+            db.activityLogDao().markInactiveByModule(module.key)
+        }
+    }
+
+    fun cancelModuleAsync(module: FeatureModule) {
+        notificationManager.cancel(module.baseNotificationId)
+        runCatching {
+            notificationManager.activeNotifications
+                .filter { module.ownsNotificationId(it.id) }
+                .forEach { notificationManager.cancel(it.id) }
+        }
+        LiveGlanceApp.appScope.launch(ioDispatcher) {
             db.activityLogDao().markInactiveByModule(module.key)
         }
     }
 
     fun buildNotification(request: LiveUpdateRequest): Notification {
         val title = request.title.ifBlank { request.module.title }
-        val builder = Notification.Builder(context, request.module.channelId)
+        val builder = Notification.Builder(appContext, request.module.channelId)
             .setSmallIcon(request.smallIconRes ?: request.module.notifIconRes)
             .setContentTitle(title)
             .setOngoing(true)
@@ -266,7 +297,7 @@ class LiveUpdatePublisher(
                     progressStyle.setProgressEndIcon(android.graphics.drawable.Icon.createWithBitmap(it))
                 }
                 template.trackerIconRes?.let { resId ->
-                    progressStyle.setProgressTrackerIcon(android.graphics.drawable.Icon.createWithResource(context, resId))
+                    progressStyle.setProgressTrackerIcon(android.graphics.drawable.Icon.createWithResource(appContext, resId))
                 }
                 builder.setStyle(progressStyle)
             }
@@ -355,11 +386,11 @@ class LiveUpdatePublisher(
     }
 
     private fun defaultLaunchIntent(): PendingIntent {
-        val intent = Intent(context, MainActivity::class.java).apply {
+        val intent = Intent(appContext, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP
         }
         return PendingIntent.getActivity(
-            context,
+            appContext,
             9000,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -371,14 +402,14 @@ class LiveUpdatePublisher(
         dedupKey: String,
         cooldownMs: Long
     ): PendingIntent {
-        val intent = Intent(context, LiveUpdateActionReceiver::class.java).apply {
+        val intent = Intent(appContext, LiveUpdateActionReceiver::class.java).apply {
             action = LiveUpdateActionReceiver.ACTION_DISMISS
             putExtra(LiveUpdateActionReceiver.EXTRA_NOTIFICATION_ID, notificationId)
             putExtra(LiveUpdateActionReceiver.EXTRA_DEDUP_KEY, dedupKey)
             putExtra(LiveUpdateActionReceiver.EXTRA_COOLDOWN_MS, cooldownMs)
         }
         return PendingIntent.getBroadcast(
-            context,
+            appContext,
             notificationId * 10 + 1,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
@@ -395,9 +426,16 @@ class LiveUpdatePublisher(
 
     private fun formatMetricPlain(value: LiveMetricValue): String = when (value) {
         is LiveMetricValue.IntVal -> "${value.value}${value.unit.orEmpty()}"
-        is LiveMetricValue.FloatVal -> String.format("%.${value.maxFractionDigits}f%s", value.value, value.unit.orEmpty())
+        is LiveMetricValue.FloatVal -> String.format(Locale.US, "%.${value.maxFractionDigits}f%s", value.value, value.unit.orEmpty())
         is LiveMetricValue.TextVal -> "${value.value}${value.unit.orEmpty()}"
         is LiveMetricValue.CountdownVal -> "Countdown"
         is LiveMetricValue.StopwatchVal -> "Active"
+    }
+
+    companion object {
+        private const val TAG = "LiveUpdatePublisher"
+
+        @Volatile
+        private var channelsInitialized = false
     }
 }

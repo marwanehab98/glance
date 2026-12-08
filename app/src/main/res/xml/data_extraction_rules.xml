@@ -2,8 +2,11 @@
 <data-extraction-rules>
     <cloud-backup>
         <exclude domain="database" path="liveglance.db" />
+        <exclude domain="file" path="llm_models" />
+        <exclude domain="file" path="datastore/liveglance_secrets.preferences_pb" />
     </cloud-backup>
     <device-transfer>
-        <include domain="sharedpref" path="." />
+        <exclude domain="file" path="llm_models" />
+        <exclude domain="file" path="datastore/liveglance_secrets.preferences_pb" />
     </device-transfer>
 </data-extraction-rules>

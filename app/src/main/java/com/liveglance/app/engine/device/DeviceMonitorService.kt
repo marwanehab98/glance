@@ -8,10 +8,12 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.util.Log
 import com.liveglance.app.R
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.liveupdate.SystemStatusHelper
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -52,6 +54,11 @@ class DeviceMonitorService : Service() {
         return START_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "DeviceMonitorService FGS timeout reached (type=$fgsType); stopping cleanly")
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         if (!SystemStatusHelper.isNotificationListenerEnabled(this)) {
             FlashlightController.unregister(this)
@@ -76,11 +83,15 @@ class DeviceMonitorService : Service() {
     }
 
     companion object {
+        private const val TAG = "DeviceMonitorService"
         private const val CHANNEL_ID = "liveglance_device_monitor"
         private const val NOTIFICATION_ID = 1990
-        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+            Log.e(TAG, "Uncaught DeviceMonitorService coroutine exception", throwable)
+        }
+        private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
-        fun syncState(context: Context) {
+        fun syncState(context: Context, allowForegroundStart: Boolean = false) {
             val appContext = context.applicationContext
             scope.launch {
                 val settings = PreferencesStore(appContext).currentSettings()
@@ -92,17 +103,22 @@ class DeviceMonitorService : Service() {
                     // Always register in-process callbacks while app process is alive
                     FlashlightController.register(appContext)
                     BluetoothMonitor.registerBatteryReceiver(appContext)
+                } else if (!listenerActive) {
+                    FlashlightController.unregister(appContext)
+                    BluetoothMonitor.unregisterBatteryReceiver(appContext)
                 }
 
-                // Only run standalone FGS if listener isn't active AND Bluetooth permission allows connectedDevice FGS
+                // Only start standalone connectedDevice FGS from foreground user interaction
                 val canStartFgs = needsDeviceWatch &&
                     !listenerActive &&
+                    allowForegroundStart &&
                     SystemStatusHelper.checkReadiness(appContext).bluetoothConnectGranted
 
                 val intent = Intent(appContext, DeviceMonitorService::class.java)
                 if (canStartFgs) {
                     runCatching { appContext.startForegroundService(intent) }
-                } else {
+                        .onFailure { Log.w(TAG, "Could not start DeviceMonitorService FGS: ${it.message}") }
+                } else if (!needsDeviceWatch || listenerActive) {
                     runCatching { appContext.stopService(intent) }
                 }
             }

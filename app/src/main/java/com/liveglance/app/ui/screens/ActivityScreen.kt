@@ -1,5 +1,6 @@
 package com.liveglance.app.ui.screens
 
+import android.text.format.DateFormat
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -11,9 +12,13 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -37,17 +42,19 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import com.liveglance.app.core.data.ActivityLogEntity
 import com.liveglance.app.core.data.FeatureModule
-import com.liveglance.app.core.data.ModuleCategory
 import com.liveglance.app.core.liveupdate.SystemReadiness
 import com.liveglance.app.ui.components.ExpressiveFilterChip
 import com.liveglance.app.ui.components.ExpressiveGroupedRow
@@ -57,9 +64,9 @@ import com.liveglance.app.ui.components.GroupPosition
 import com.liveglance.app.ui.components.groupPositionFor
 import com.liveglance.app.ui.theme.glanceCardBackground
 import com.liveglance.app.ui.theme.glancePageBackground
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
+
+private val ACTIVITY_FILTERS = listOf("All", "Active", "Environment", "Live tracking", "Schedule & orders", "Device")
 
 @Composable
 fun ActivityScreen(
@@ -70,8 +77,9 @@ fun ActivityScreen(
     onClearLogs: () -> Unit,
     listState: LazyListState = rememberLazyListState()
 ) {
-    var selectedFilter by remember { mutableStateOf("All") }
-    val filters = listOf("All", "Active", "Environment", "Live tracking", "Schedule & orders", "Device")
+    val context = LocalContext.current
+    val layoutDirection = LocalLayoutDirection.current
+    var selectedFilter by rememberSaveable { mutableStateOf("All") }
 
     val filtered = remember(logs, selectedFilter) {
         when (selectedFilter) {
@@ -83,9 +91,11 @@ fun ActivityScreen(
         }
     }
 
-    val activeCount = logs.count { it.active }
+    val activeCount = remember(logs) { logs.count { it.active } }
+    val timeFormatter = remember(context) { DateFormat.getTimeFormat(context) }
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
     val cardBackground = glanceCardBackground()
 
     LazyColumn(
@@ -94,19 +104,19 @@ fun ActivityScreen(
             .fillMaxSize()
             .background(glancePageBackground()),
         contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
+            start = 18.dp + cutoutPadding.calculateStartPadding(layoutDirection),
+            end = 18.dp + cutoutPadding.calculateEndPadding(layoutDirection),
             top = statusTop + 6.dp,
             bottom = navBottom + 116.dp
         ),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             ExpressiveScreenHeader(title = "Activity")
         }
 
         // Material 3 Expressive Activity Summary Hero Card
-        item(key = "summary_card") {
+        item(key = "summary_card", contentType = "summary") {
             Surface(
                 shape = RoundedCornerShape(32.dp),
                 color = cardBackground,
@@ -165,7 +175,7 @@ fun ActivityScreen(
                                 shape = CircleShape,
                                 color = MaterialTheme.colorScheme.secondaryContainer,
                                 modifier = Modifier
-                                    .height(34.dp)
+                                    .heightIn(min = 48.dp)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button, onClick = onClearLogs)
                             ) {
@@ -194,7 +204,7 @@ fun ActivityScreen(
         }
 
         // Expressive tertiaryFixed "+ Test parser" pill + borderless filter chips row
-        item(key = "filter_row") {
+        item(key = "filter_row", contentType = "filter_row") {
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -229,7 +239,7 @@ fun ActivityScreen(
                     }
                 }
 
-                filters.forEach { label ->
+                ACTIVITY_FILTERS.forEach { label ->
                     ExpressiveFilterChip(
                         label = label,
                         selected = selectedFilter == label,
@@ -239,12 +249,12 @@ fun ActivityScreen(
             }
         }
 
-        item(key = "section_recent") {
+        item(key = "section_recent", contentType = "section_label") {
             ExpressiveSectionLabel("Recent")
         }
 
         if (filtered.isEmpty()) {
-            item(key = "empty") {
+            item(key = "empty", contentType = "empty") {
                 ExpressiveGroupedRow(
                     position = GroupPosition.SINGLE,
                     title = "No Live Updates yet",
@@ -255,11 +265,14 @@ fun ActivityScreen(
                 )
             }
         } else {
-            val fmt = SimpleDateFormat("HH:mm", Locale.getDefault())
-            items(filtered.size, key = { "log_${filtered[it].id}" }) { idx ->
+            items(
+                count = filtered.size,
+                key = { "log_${filtered[it].id}" },
+                contentType = { "log_row" }
+            ) { idx ->
                 val item = filtered[idx]
                 val mod = FeatureModule.fromKey(item.moduleKey)
-                val timeStr = fmt.format(Date(item.timestampMs))
+                val timeStr = timeFormatter.format(Date(item.timestampMs))
                 ExpressiveGroupedRow(
                     position = groupPositionFor(idx, filtered.size),
                     title = item.title,

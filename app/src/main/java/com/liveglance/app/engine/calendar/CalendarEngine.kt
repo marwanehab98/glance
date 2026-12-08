@@ -9,6 +9,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.net.Uri
 import android.provider.CalendarContract
+import android.text.format.DateFormat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.liveglance.app.core.data.AppDatabase
@@ -157,14 +158,16 @@ object CalendarEngine {
         // 1. In-progress timed event takes top priority
         val activeEvent = timedEvents.firstOrNull { nowMs in it.beginMs until it.endMs }
         if (activeEvent != null) {
-            nextAlarmMs = minOfNotNull(nextAlarmMs, activeEvent.endMs + 2_000L)
+            val nextRefresh = minOf(activeEvent.endMs + 2_000L, nowMs + 5 * 60_000L)
+            nextAlarmMs = minOfNotNull(nextAlarmMs, nextRefresh)
             return CalendarEvalResult(CalendarAlertDecision.InProgress(activeEvent), nextAlarmMs)
         }
 
         // 2. Imminent timed event within global lead window
         val imminentEvent = timedEvents.firstOrNull { it.beginMs > nowMs && (it.beginMs - nowMs) <= leadMs }
         if (imminentEvent != null) {
-            nextAlarmMs = minOfNotNull(nextAlarmMs, imminentEvent.beginMs + 2_000L)
+            val nextRefresh = minOf(imminentEvent.beginMs + 2_000L, nowMs + 5 * 60_000L)
+            nextAlarmMs = minOfNotNull(nextAlarmMs, nextRefresh)
             return CalendarEvalResult(CalendarAlertDecision.Imminent(imminentEvent), nextAlarmMs)
         }
 
@@ -241,28 +244,34 @@ object CalendarEngine {
             // 1. Detect Gmail-synced Calendar flights for #16 Travel (within 24h)
             if (travelEnabled) {
                 db.trackedFlightDao().pruneExpiredCalendarFlights(nowMs - 2 * 60 * 60 * 1000L)
+                val existingFlights = db.trackedFlightDao().getUpcomingOrActive(nowMs - 60_000L).toMutableList()
                 val flightCutoff = nowMs + 24 * 60 * 60 * 1000L
                 events.filter { it.beginMs <= flightCutoff }.forEach { ev ->
                     val detected = detectFlightFromEvent(ev.title, ev.location, ev.description)
                     if (detected != null) {
-                        val existing = db.trackedFlightDao().getUpcomingOrActive(nowMs - 60_000L)
-                            .any { it.flightNumber.equals(detected.flightNumber, true) && kotlin.math.abs(it.departureEpochMs - ev.beginMs) < 3_600_000L }
+                        val existing = existingFlights.any {
+                            it.flightNumber.equals(detected.flightNumber, true) &&
+                                kotlin.math.abs(it.departureEpochMs - ev.beginMs) < 3_600_000L
+                        }
                         if (!existing) {
-                            db.trackedFlightDao().upsert(
-                                TrackedFlightEntity(
-                                    flightNumber = detected.flightNumber,
-                                    origin = detected.origin.ifBlank { "DEP" },
-                                    destination = detected.destination.ifBlank { "ARR" },
-                                    departureEpochMs = ev.beginMs,
-                                    arrivalEpochMs = ev.endMs.coerceAtLeast(ev.beginMs + 2 * 3_600_000L),
-                                    status = "Scheduled",
-                                    source = "CALENDAR"
-                                )
+                            val newFlight = TrackedFlightEntity(
+                                flightNumber = detected.flightNumber,
+                                origin = detected.origin.ifBlank { "DEP" },
+                                destination = detected.destination.ifBlank { "ARR" },
+                                departureEpochMs = ev.beginMs,
+                                arrivalEpochMs = ev.endMs.coerceAtLeast(ev.beginMs + 2 * 3_600_000L),
+                                status = "Scheduled",
+                                source = "CALENDAR"
                             )
+                            db.trackedFlightDao().upsert(newFlight)
+                            existingFlights.add(newFlight)
                         }
                     }
                 }
                 FlightTrackerEngine.evaluateAndPublish(context, nowMs)
+            } else {
+                cancelAlarm(context, REQ_FLIGHT, ScheduleAlarmReceiver.ACTION_SYNC_FLIGHT)
+                publisher.cancelModule(FeatureModule.TRAVEL)
             }
 
             // 2. Publish #9 Upcoming event (in-progress bar, imminent countdown, OR per-event CalendarContract.Reminders)
@@ -288,19 +297,32 @@ object CalendarEngine {
                         publishCustomReminder(context, publisher, decision, nowMs)
                     }
                     null -> {
-                        publisher.cancelModule(FeatureModule.UPCOMING)
+                        // Cancel only local CalendarEngine slot so mirrored Tasks/Calendar alerts stay intact
+                        publisher.cancel(FeatureModule.UPCOMING.baseNotificationId)
                     }
                 }
             }
 
             if (nextAlarmTriggerMs != null && nextAlarmTriggerMs > nowMs) {
                 scheduleExactAlarm(context, REQ_CALENDAR, ScheduleAlarmReceiver.ACTION_SYNC_CALENDAR, nextAlarmTriggerMs)
+            } else if (!upcomingEnabled) {
+                cancelAlarm(context, REQ_CALENDAR, ScheduleAlarmReceiver.ACTION_SYNC_CALENDAR)
             }
+        } else {
+            cancelAlarm(context, REQ_CALENDAR, ScheduleAlarmReceiver.ACTION_SYNC_CALENDAR)
+            cancelAlarm(context, REQ_FLIGHT, ScheduleAlarmReceiver.ACTION_SYNC_FLIGHT)
         }
 
         // 3. Optional local #17 Bedtime schedule
         if (bedtimeEnabled && prefs.localBedtimeEnabled) {
             evaluateLocalBedtime(context, publisher, prefs.localBedtimeHour, prefs.localBedtimeMinute, nowMs)
+        } else {
+            cancelAlarm(context, REQ_BEDTIME, ScheduleAlarmReceiver.ACTION_SYNC_BEDTIME)
+            if (!bedtimeEnabled) {
+                publisher.cancelModule(FeatureModule.BEDTIME)
+            } else {
+                publisher.cancel(FeatureModule.BEDTIME.baseNotificationId)
+            }
         }
     }
 
@@ -311,7 +333,7 @@ object CalendarEngine {
         nowMs: Long
     ) {
         val minsLeft = ((event.beginMs - nowMs) / 60_000L).coerceAtLeast(1)
-        val timeRange = "${formatTime(event.beginMs)} – ${formatTime(event.endMs)}"
+        val timeRange = "${formatTime(context, event.beginMs)} – ${formatTime(context, event.endMs)}"
         val body = buildString {
             append(timeRange)
             if (event.location.isNotBlank()) append(" · ${event.location}")
@@ -325,6 +347,8 @@ object CalendarEngine {
                 title = event.title.ifBlank { "Upcoming event" },
                 shortChipText = "${minsLeft}m",
                 whenEpochMs = event.beginMs,
+                usesChronometer = true,
+                chronometerCountDown = true,
                 template = LiveUpdateTemplate.Standard(body),
                 actions = actions,
                 contentIntent = calendarOpenIntent(context, event.eventId),
@@ -353,7 +377,7 @@ object CalendarEngine {
             if (event.allDay) {
                 append("$dayPrefix · All day")
             } else {
-                append("$dayPrefix · ${formatTime(event.beginMs)} – ${formatTime(event.endMs)}")
+                append("$dayPrefix · ${formatTime(context, event.beginMs)} – ${formatTime(context, event.endMs)}")
             }
             if (event.location.isNotBlank()) append(" · ${event.location}")
         }
@@ -395,8 +419,10 @@ object CalendarEngine {
                 title = event.title.ifBlank { "In progress" },
                 shortChipText = "${minsLeft}m",
                 whenEpochMs = event.endMs,
+                usesChronometer = true,
+                chronometerCountDown = true,
                 template = LiveUpdateTemplate.Progress(
-                    body = "In progress · ends in ${minsLeft} min (${formatTime(event.endMs)})",
+                    body = "In progress · ends in ${minsLeft} min (${formatTime(context, event.endMs)})",
                     progress = progress,
                     segments = listOf(
                         ProgressSegmentSpec(50, 0xFF4C5CEB.toInt()),
@@ -424,28 +450,30 @@ object CalendarEngine {
         val targetMs = target.atZone(zone).toInstant().toEpochMilli()
         val diffMin = (targetMs - nowMs) / 60_000L
 
-        if (diffMin in 1..30) {
+        if (targetMs > nowMs && diffMin in 0..30) {
             val am = context.getSystemService(AlarmManager::class.java)
             val nextAlarmMs = am?.nextAlarmClock?.triggerTime
             val metrics = buildList {
                 add(LiveMetricItem("Bedtime", LiveMetricValue.CountdownVal(targetMs)))
                 if (nextAlarmMs != null) {
-                    add(LiveMetricItem("Alarm", LiveMetricValue.TextVal(formatTime(nextAlarmMs))))
+                    add(LiveMetricItem("Alarm", LiveMetricValue.TextVal(formatTime(context, nextAlarmMs))))
                 }
             }
+            val displayMin = diffMin.coerceAtLeast(1)
             publisher.publish(
                 LiveUpdateRequest(
                     module = FeatureModule.BEDTIME,
-                    dedupKey = "bedtime_local_${LocalDate.now()}",
+                    dedupKey = "bedtime_local_${now.toLocalDate()}",
                     title = "Upcoming bedtime",
-                    shortChipText = "${diffMin}m",
+                    shortChipText = "${displayMin}m",
                     whenEpochMs = targetMs,
                     template = LiveUpdateTemplate.Metric(metrics = metrics, criticalIndex = 0)
                 )
             )
             scheduleExactAlarm(context, REQ_BEDTIME, ScheduleAlarmReceiver.ACTION_SYNC_BEDTIME, targetMs + 5_000L)
         } else {
-            publisher.cancelModule(FeatureModule.BEDTIME)
+            // Cancel only local bedtime slot so mirrored Google Clock bedtime stays intact
+            publisher.cancel(FeatureModule.BEDTIME.baseNotificationId)
             val triggerAt = (targetMs - 30 * 60_000L).coerceAtLeast(nowMs + 60_000L)
             scheduleExactAlarm(context, REQ_BEDTIME, ScheduleAlarmReceiver.ACTION_SYNC_BEDTIME, triggerAt)
         }
@@ -597,8 +625,20 @@ object CalendarEngine {
         }
     }
 
-    private fun formatTime(epochMs: Long): String =
-        SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(epochMs))
+    fun cancelAlarm(context: Context, reqCode: Int, action: String) {
+        val am = context.getSystemService(AlarmManager::class.java) ?: return
+        val pi = PendingIntent.getBroadcast(
+            context,
+            reqCode,
+            Intent(context, ScheduleAlarmReceiver::class.java).setAction(action),
+            PendingIntent.FLAG_NO_CREATE or PendingIntent.FLAG_IMMUTABLE
+        ) ?: return
+        runCatching { am.cancel(pi) }
+        runCatching { pi.cancel() }
+    }
+
+    private fun formatTime(context: Context, epochMs: Long): String =
+        DateFormat.getTimeFormat(context).format(Date(epochMs))
 
     private fun minOfNotNull(a: Long?, b: Long?): Long? = when {
         a == null -> b
@@ -606,6 +646,8 @@ object CalendarEngine {
         else -> minOf(a, b)
     }
 
-    private const val REQ_CALENDAR = 9010
-    private const val REQ_BEDTIME = 9017
+    const val REQ_CALENDAR = 9010
+    const val REQ_FLIGHT = 9016
+    const val REQ_BEDTIME = 9017
+    const val REQ_SPORTS_LIVE = 9018
 }

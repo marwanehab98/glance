@@ -182,7 +182,7 @@ class LiveUpdateContractRobolectricTest {
 
         assertEquals(1, db.sportsTeamDao().getAll().size)
         assertEquals(1, db.financeTickerDao().getAll().size)
-        assertEquals("FoodApp", db.watchedAppDao().findByPackage("com.example.food")?.appName)
+        assertEquals("FoodApp", db.watchedAppDao().findByPackage("com.example.food").firstOrNull()?.appName)
     }
 
     @Test
@@ -358,7 +358,7 @@ class LiveUpdateContractRobolectricTest {
             receiver.onReceive(
                 context,
                 Intent(LiveUpdateActionReceiver.ACTION_DISMISS)
-                    .putExtra(LiveUpdateActionReceiver.EXTRA_NOTIFICATION_ID, 1001)
+                    .putExtra(LiveUpdateActionReceiver.EXTRA_NOTIFICATION_ID, FeatureModule.WEATHER.baseNotificationId)
                     .putExtra(LiveUpdateActionReceiver.EXTRA_DEDUP_KEY, "test_key")
             )
         } finally {

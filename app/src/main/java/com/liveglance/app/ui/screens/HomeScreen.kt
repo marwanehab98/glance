@@ -7,6 +7,9 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
+import androidx.compose.foundation.layout.calculateEndPadding
+import androidx.compose.foundation.layout.calculateStartPadding
+import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBars
@@ -35,6 +38,7 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalLayoutDirection
 import androidx.compose.ui.unit.dp
 import com.liveglance.app.core.data.ActivityLogEntity
 import com.liveglance.app.core.data.AppSettings
@@ -48,6 +52,11 @@ import com.liveglance.app.ui.components.ExpressiveSwitch
 import com.liveglance.app.ui.components.LiveGlanceHeroCard
 import com.liveglance.app.ui.components.groupPositionFor
 import com.liveglance.app.ui.theme.glancePageBackground
+
+private val MODULES_BY_CATEGORY: Map<ModuleCategory, List<FeatureModule>> =
+    ModuleCategory.entries.associateWith { cat ->
+        FeatureModule.entries.filter { it.category == cat }
+    }
 
 fun moduleIcon(module: FeatureModule): ImageVector = when (module) {
     FeatureModule.WEATHER -> Icons.Rounded.WbCloudy
@@ -80,8 +89,10 @@ fun HomeScreen(
     onDismissActive: (Int) -> Unit,
     listState: LazyListState = rememberLazyListState()
 ) {
+    val layoutDirection = LocalLayoutDirection.current
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
+    val cutoutPadding = WindowInsets.displayCutout.asPaddingValues()
 
     LazyColumn(
         state = listState,
@@ -89,18 +100,18 @@ fun HomeScreen(
             .fillMaxSize()
             .background(glancePageBackground()),
         contentPadding = PaddingValues(
-            start = 18.dp,
-            end = 18.dp,
+            start = 18.dp + cutoutPadding.calculateStartPadding(layoutDirection),
+            end = 18.dp + cutoutPadding.calculateEndPadding(layoutDirection),
             top = statusTop + 6.dp,
             bottom = navBottom + 116.dp
         ),
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
-        item(key = "header") {
+        item(key = "header", contentType = "header") {
             ExpressiveScreenHeader(title = "Glance")
         }
 
-        item(key = "hero") {
+        item(key = "hero", contentType = "hero") {
             LiveGlanceHeroCard(
                 readiness = readiness,
                 enabledModuleCount = settings.enabledModules.size,
@@ -110,10 +121,14 @@ fun HomeScreen(
         }
 
         if (activeLogs.isNotEmpty()) {
-            item(key = "active_label") {
+            item(key = "active_label", contentType = "section_label") {
                 ExpressiveSectionLabel("Active Live Updates")
             }
-            items(activeLogs.size, key = { "active_${activeLogs[it].id}" }) { idx ->
+            items(
+                count = activeLogs.size,
+                key = { "active_${activeLogs[it].id}" },
+                contentType = { "active_row" }
+            ) { idx ->
                 val item = activeLogs[idx]
                 val mod = FeatureModule.fromKey(item.moduleKey)
                 ExpressiveGroupedRow(
@@ -137,11 +152,15 @@ fun HomeScreen(
         }
 
         ModuleCategory.entries.forEach { category ->
-            val modules = FeatureModule.entries.filter { it.category == category }
-            item(key = "cat_${category.name}") {
+            val modules = MODULES_BY_CATEGORY[category].orEmpty()
+            item(key = "cat_${category.name}", contentType = "section_label") {
                 ExpressiveSectionLabel(category.label)
             }
-            items(modules.size, key = { "mod_${modules[it].key}" }) { idx ->
+            items(
+                count = modules.size,
+                key = { "mod_${modules[it].key}" },
+                contentType = { "module_row" }
+            ) { idx ->
                 val module = modules[idx]
                 val enabled = settings.isEnabled(module)
                 val dynamicSub = when (module) {
@@ -172,6 +191,6 @@ fun HomeScreen(
             }
         }
 
-        item { Spacer(Modifier.height(16.dp)) }
+        item(key = "bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
     }
 }

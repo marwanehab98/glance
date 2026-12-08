@@ -1,22 +1,47 @@
 package com.liveglance.app
 
 import android.app.Application
-import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
+import android.content.Context
+import android.util.Log
+import com.liveglance.app.core.di.AppContainer
 import com.liveglance.app.engine.EngineScheduler
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
 
 class LiveGlanceApp : Application() {
-    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
+    lateinit var container: AppContainer
+        private set
 
     override fun onCreate() {
         super.onCreate()
-        LiveUpdatePublisher(this).ensureChannels(force = true)
+        container = AppContainer(this)
+        container.publisher.ensureChannels(force = true)
         appScope.launch {
-            com.liveglance.app.core.data.PreferencesStore(this@LiveGlanceApp).currentSettings()
-            EngineScheduler.syncAllSchedules(this@LiveGlanceApp)
+            container.preferencesStore.currentSettings()
+            EngineScheduler.syncAllSchedules(this@LiveGlanceApp, allowForegroundServiceStart = false)
+        }
+    }
+
+    companion object {
+        private const val TAG = "LiveGlanceApp"
+
+        val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+            Log.e(TAG, "Uncaught coroutine exception", throwable)
+        }
+
+        val appScope: CoroutineScope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
+
+        fun container(context: Context): AppContainer {
+            val app = context.applicationContext
+            return if (app is LiveGlanceApp && app::container.isInitialized) {
+                app.container
+            } else {
+                AppContainer(app)
+            }
         }
     }
 }

@@ -7,11 +7,13 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
+import android.util.Log
 import com.liveglance.app.R
 import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -27,7 +29,10 @@ import kotlinx.coroutines.launch
  */
 class LiveMatchService : Service() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Uncaught LiveMatchService coroutine exception", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private var pollJob: Job? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -73,6 +78,11 @@ class LiveMatchService : Service() {
         return START_NOT_STICKY
     }
 
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        Log.w(TAG, "LiveMatchService FGS timeout reached (type=$fgsType); stopping cleanly")
+        stopSelf(startId)
+    }
+
     override fun onDestroy() {
         scope.cancel()
         super.onDestroy()
@@ -88,6 +98,7 @@ class LiveMatchService : Service() {
     }
 
     companion object {
+        private const val TAG = "LiveMatchService"
         private const val CHANNEL_ID = "liveglance_sports_sync"
         private const val FGS_ID = 1994
     }

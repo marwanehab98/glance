@@ -12,9 +12,12 @@ import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.awaitAll
+import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.withContext
-import java.time.LocalDate
-import java.time.LocalTime
+import java.time.ZoneId
+import java.time.ZonedDateTime
 import java.util.Locale
 import kotlin.math.abs
 
@@ -32,30 +35,37 @@ class FinanceWorker(
         if (watchlist.isEmpty()) return@withContext Result.success()
 
         val baseUrl = inputData.getString(KEY_YAHOO_BASE_URL) ?: YahooFinanceClient.DEFAULT_BASE_URL
-        val quotes = watchlist.mapNotNull { entity ->
-            val q = YahooFinanceClient.fetchQuote(entity.symbol, baseUrl = baseUrl)
-            if (q != null) {
-                db.financeTickerDao().upsert(
-                    entity.copy(
-                        displayName = q.displayName,
-                        lastPrice = q.price,
-                        lastChangePercent = q.changePercent,
-                        lastUpdatedMs = System.currentTimeMillis()
-                    )
-                )
-            }
-            q
+        val quotes = coroutineScope {
+            watchlist.map { entity ->
+                async {
+                    val q = YahooFinanceClient.fetchQuote(entity.symbol, baseUrl = baseUrl)
+                    if (q != null) {
+                        db.financeTickerDao().upsert(
+                            entity.copy(
+                                displayName = q.displayName,
+                                lastPrice = q.price,
+                                lastChangePercent = q.changePercent,
+                                lastUpdatedMs = System.currentTimeMillis()
+                            )
+                        )
+                    }
+                    q
+                }
+            }.awaitAll().filterNotNull()
         }
-        if (quotes.isEmpty()) return@withContext Result.success()
+        if (quotes.isEmpty()) {
+            return@withContext if (runAttemptCount < 3) Result.retry() else Result.failure()
+        }
 
         val publisher = LiveUpdatePublisher(applicationContext, db)
         val threshold = settings.financeMoveThresholdPercent
         val bigMovers = quotes.filter { abs(it.changePercent) >= threshold }
             .sortedByDescending { abs(it.changePercent) }
 
-        val localHour = inputData.getInt(KEY_OVERRIDE_HOUR, LocalTime.now().hour)
-        val isMarketCloseWindow = localHour in 16..18 || inputData.getBoolean(KEY_FORCE_CLOSE_SUMMARY, false)
-        val dateKey = LocalDate.now().toString()
+        val nyNow = ZonedDateTime.now(ZoneId.of("America/New_York"))
+        val marketHour = inputData.getInt(KEY_OVERRIDE_HOUR, nyNow.hour)
+        val isMarketCloseWindow = marketHour in 16..18 || inputData.getBoolean(KEY_FORCE_CLOSE_SUMMARY, false)
+        val dateKey = nyNow.toLocalDate().toString()
 
         when {
             bigMovers.isNotEmpty() -> {

@@ -4,6 +4,7 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
+import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
@@ -18,12 +19,16 @@ import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
 import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
 import com.liveglance.app.core.network.HttpClient
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.time.LocalDate
+import java.time.LocalDateTime
 import java.time.LocalTime
 import kotlin.coroutines.resume
 
@@ -52,37 +57,50 @@ class WeatherWorker(
 
         val publisher = LiveUpdatePublisher(applicationContext, AppDatabase.getInstance(applicationContext))
 
-        val forecast = fetchForecast(HttpClient.okHttp, baseForecastUrl, coords.first, coords.second)
-        if (forecast != null) {
-            if (settings.isEnabled(FeatureModule.WEATHER)) {
-                handleSmartWeather(publisher, forecast, settings.useFahrenheit)
-            }
-            if (settings.isEnabled(FeatureModule.SEVERE_ALERTS)) {
-                val officialAlerts = if (settings.weatherApiKey.isNotBlank()) {
-                    fetchWeatherApiAlerts(
-                        HttpClient.okHttp,
-                        baseWeatherApiUrl,
-                        settings.weatherApiKey,
-                        coords.first,
-                        coords.second
-                    )
-                } else {
-                    emptyList()
+        val weatherOrSevereEnabled = settings.isEnabled(FeatureModule.WEATHER) ||
+            settings.isEnabled(FeatureModule.SEVERE_ALERTS)
+        val aqiEnabled = settings.isEnabled(FeatureModule.AIR_QUALITY)
+
+        var anyNetworkAttempted = false
+        var anyNetworkSucceeded = false
+
+        if (weatherOrSevereEnabled) {
+            anyNetworkAttempted = true
+            val forecast = fetchForecast(HttpClient.okHttp, baseForecastUrl, coords.first, coords.second)
+            if (forecast != null) {
+                anyNetworkSucceeded = true
+                if (settings.isEnabled(FeatureModule.WEATHER)) {
+                    handleSmartWeather(publisher, forecast, settings.useFahrenheit)
                 }
-                handleSevereAlerts(publisher, forecast, officialAlerts, settings.useFahrenheit)
+                if (settings.isEnabled(FeatureModule.SEVERE_ALERTS)) {
+                    val officialAlerts = if (settings.weatherApiKey.isNotBlank()) {
+                        fetchWeatherApiAlerts(
+                            HttpClient.okHttp,
+                            baseWeatherApiUrl,
+                            settings.weatherApiKey,
+                            coords.first,
+                            coords.second
+                        )
+                    } else {
+                        emptyList()
+                    }
+                    handleSevereAlerts(publisher, forecast, officialAlerts, settings.useFahrenheit)
+                }
             }
         }
 
-        if (settings.isEnabled(FeatureModule.AIR_QUALITY)) {
+        if (aqiEnabled) {
+            anyNetworkAttempted = true
             val aq = fetchAirQuality(HttpClient.okHttp, baseAqiUrl, coords.first, coords.second)
             if (aq != null) {
+                anyNetworkSucceeded = true
                 val decision = WeatherEvaluator.evaluateAirQuality(
                     aq = aq,
                     threshold = settings.aqiThreshold,
-                    currentlyAlerting = false
+                    currentlyAlerting = settings.isAqiAlerting
                 )
                 if (decision.shouldAlert) {
-                    publisher.publish(
+                    val publishResult = publisher.publish(
                         LiveUpdateRequest(
                             module = FeatureModule.AIR_QUALITY,
                             dedupKey = "aqi_${LocalDate.now()}_${decision.usAqi / 25}",
@@ -98,10 +116,20 @@ class WeatherWorker(
                             )
                         )
                     )
+                    if (publishResult.posted || settings.isAqiAlerting) {
+                        prefsStore.setAqiAlerting(true)
+                    }
                 } else {
                     publisher.cancelModule(FeatureModule.AIR_QUALITY)
+                    if (settings.isAqiAlerting) {
+                        prefsStore.setAqiAlerting(false)
+                    }
                 }
             }
+        }
+
+        if (anyNetworkAttempted && !anyNetworkSucceeded) {
+            return@withContext if (runAttemptCount < 3) Result.retry() else Result.failure()
         }
 
         Result.success()
@@ -112,9 +140,11 @@ class WeatherWorker(
         forecast: OpenMeteoForecastResponse,
         useFahrenheit: Boolean
     ) {
-        val nowHour = inputData.getInt(KEY_OVERRIDE_HOUR, LocalTime.now().hour)
-        val dateKey = LocalDate.now().toString()
-        when (val decision = WeatherEvaluator.evaluateSmartWeather(forecast, useFahrenheit, nowHour, dateKey)) {
+        val nowLocalDateTime = LocalDateTime.now()
+        val nowHour = inputData.getInt(KEY_OVERRIDE_HOUR, nowLocalDateTime.hour)
+        val dateKey = nowLocalDateTime.toLocalDate().toString()
+        val rainBucket = nowHour / 2
+        when (val decision = WeatherEvaluator.evaluateSmartWeather(forecast, useFahrenheit, nowHour, dateKey, nowLocalDateTime)) {
             is SmartWeatherDecision.None -> {
                 publisher.cancelModule(FeatureModule.WEATHER)
             }
@@ -123,7 +153,7 @@ class WeatherWorker(
                 publisher.publish(
                     LiveUpdateRequest(
                         module = FeatureModule.WEATHER,
-                        dedupKey = "rain_in_${dateKey}_${nowHour}",
+                        dedupKey = "rain_in_${dateKey}_$rainBucket",
                         title = "Rain starting in ${decision.startsInMinutes} min",
                         shortChipText = "${decision.startsInMinutes}m",
                         whenEpochMs = targetMs,
@@ -143,7 +173,7 @@ class WeatherWorker(
                 publisher.publish(
                     LiveUpdateRequest(
                         module = FeatureModule.WEATHER,
-                        dedupKey = "rain_active_${dateKey}_${nowHour}",
+                        dedupKey = "rain_active_${dateKey}_$rainBucket",
                         title = "Rain ending in ~${decision.endsInMinutes} min",
                         shortChipText = "${decision.currentTemp}${decision.unit}",
                         smallIconRes = WeatherIconMapper.iconForPrecipitation(decision.weatherCode),
@@ -211,7 +241,8 @@ class WeatherWorker(
                 )
             )
         } else {
-            publisher.cancelModule(FeatureModule.SEVERE_ALERTS)
+            // Cancel only the local worker slot so mirrored Pixel Weather alerts remain intact
+            publisher.cancel(FeatureModule.SEVERE_ALERTS.baseNotificationId)
         }
     }
 
@@ -227,18 +258,28 @@ class WeatherWorker(
         ) == PackageManager.PERMISSION_GRANTED
 
         if (hasPerm) {
-            val fresh = runCatching {
-                val client = LocationServices.getFusedLocationProviderClient(applicationContext)
-                suspendCancellableCoroutine<Pair<Double, Double>?> { cont ->
-                    client.lastLocation
-                        .addOnSuccessListener { loc ->
-                            if (cont.isActive) cont.resume(loc?.let { it.latitude to it.longitude })
-                        }
-                        .addOnFailureListener {
-                            if (cont.isActive) cont.resume(null)
-                        }
+            val fresh = try {
+                withTimeoutOrNull(10_000L) {
+                    val client = LocationServices.getFusedLocationProviderClient(applicationContext)
+                    suspendCancellableCoroutine<Pair<Double, Double>?> { cont ->
+                        client.lastLocation
+                            .addOnSuccessListener { loc ->
+                                if (cont.isActive) cont.resume(loc?.let { it.latitude to it.longitude })
+                            }
+                            .addOnFailureListener {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                            .addOnCanceledListener {
+                                if (cont.isActive) cont.resume(null)
+                            }
+                    }
                 }
-            }.getOrNull()
+            } catch (ce: CancellationException) {
+                throw ce
+            } catch (e: Exception) {
+                Log.w(TAG, "Location lookup failed: ${e.message}")
+                null
+            }
 
             if (fresh != null) {
                 prefsStore.saveLastLocation(fresh.first, fresh.second)
@@ -249,6 +290,7 @@ class WeatherWorker(
     }
 
     companion object {
+        private const val TAG = "WeatherWorker"
         const val KEY_FORECAST_BASE_URL = "forecast_base_url"
         const val KEY_AQI_BASE_URL = "aqi_base_url"
         const val KEY_WEATHERAPI_BASE_URL = "weatherapi_base_url"
@@ -262,7 +304,7 @@ class WeatherWorker(
         ): OpenMeteoForecastResponse? = runCatching {
             val url = "$baseUrl/v1/forecast?latitude=$lat&longitude=$lon" +
                 "&current=temperature_2m,apparent_temperature,weather_code,is_day,wind_gusts_10m,precipitation" +
-                "&minutely_15=precipitation" +
+                "&minutely_15=precipitation&forecast_minutely_15=8" +
                 "&daily=temperature_2m_max,temperature_2m_min,precipitation_probability_max,weather_code" +
                 "&timezone=auto&forecast_days=2"
             client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
@@ -270,7 +312,7 @@ class WeatherWorker(
                 val body = resp.body.string()
                 HttpClient.json.decodeFromString<OpenMeteoForecastResponse>(body)
             }
-        }.getOrNull()
+        }.onFailure { Log.w(TAG, "fetchForecast failed: ${it.message}") }.getOrNull()
 
         fun fetchAirQuality(
             client: OkHttpClient,
@@ -284,7 +326,7 @@ class WeatherWorker(
                 val body = resp.body.string()
                 HttpClient.json.decodeFromString<OpenMeteoAirQualityResponse>(body)
             }
-        }.getOrNull()
+        }.onFailure { Log.w(TAG, "fetchAirQuality failed: ${it.message}") }.getOrNull()
 
         fun fetchWeatherApiAlerts(
             client: OkHttpClient,
@@ -293,12 +335,20 @@ class WeatherWorker(
             lat: Double,
             lon: Double
         ): List<WeatherApiAlertItem> = runCatching {
-            val url = "$baseUrl/v1/forecast.json?key=$apiKey&q=$lat,$lon&days=1&alerts=yes&aqi=no"
+            val url = baseUrl.toHttpUrlOrNull()?.newBuilder()
+                ?.addPathSegments("v1/forecast.json")
+                ?.addQueryParameter("key", apiKey)
+                ?.addQueryParameter("q", "$lat,$lon")
+                ?.addQueryParameter("days", "1")
+                ?.addQueryParameter("alerts", "yes")
+                ?.addQueryParameter("aqi", "no")
+                ?.build()
+                ?: return emptyList()
             client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
                 if (!resp.isSuccessful) return emptyList()
                 val body = resp.body.string()
                 HttpClient.json.decodeFromString<WeatherApiAlertsResponse>(body).alerts?.alert.orEmpty()
             }
-        }.getOrDefault(emptyList())
+        }.onFailure { Log.w(TAG, "fetchWeatherApiAlerts failed: ${it.message}") }.getOrDefault(emptyList())
     }
 }

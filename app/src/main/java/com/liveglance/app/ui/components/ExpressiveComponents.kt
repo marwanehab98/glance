@@ -7,7 +7,6 @@ import androidx.compose.animation.expandHorizontally
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkHorizontally
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
@@ -24,13 +23,16 @@ import androidx.compose.foundation.layout.navigationBars
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.statusBars
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.input.TextFieldLineLimits
+import androidx.compose.foundation.text.input.rememberTextFieldState
+import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
@@ -52,20 +54,24 @@ import androidx.compose.material3.Switch
 import androidx.compose.material3.SwitchDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -79,17 +85,23 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.liveupdate.SystemReadiness
 import com.liveglance.app.ui.theme.glanceCardBackground
 import com.liveglance.app.ui.theme.glancePageBackground
 
 enum class GroupPosition { SINGLE, TOP, MIDDLE, BOTTOM }
 
+private val SingleGroupShape = RoundedCornerShape(24.dp)
+private val TopGroupShape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
+private val MiddleGroupShape = RoundedCornerShape(6.dp)
+private val BottomGroupShape = RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+
 fun groupShape(position: GroupPosition): RoundedCornerShape = when (position) {
-    GroupPosition.SINGLE -> RoundedCornerShape(24.dp)
-    GroupPosition.TOP -> RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp, bottomStart = 6.dp, bottomEnd = 6.dp)
-    GroupPosition.MIDDLE -> RoundedCornerShape(6.dp)
-    GroupPosition.BOTTOM -> RoundedCornerShape(topStart = 6.dp, topEnd = 6.dp, bottomStart = 24.dp, bottomEnd = 24.dp)
+    GroupPosition.SINGLE -> SingleGroupShape
+    GroupPosition.TOP -> TopGroupShape
+    GroupPosition.MIDDLE -> MiddleGroupShape
+    GroupPosition.BOTTOM -> BottomGroupShape
 }
 
 fun groupPositionFor(index: Int, count: Int): GroupPosition = when {
@@ -145,7 +157,7 @@ fun ExpressiveGroupedRow(
 ) {
     val shape = groupShape(position)
     val cardBackground = glanceCardBackground()
-    val containerColor by animateColorAsState(
+    val containerColorState = animateColorAsState(
         targetValue = if (selected) {
             MaterialTheme.colorScheme.primaryContainer
         } else {
@@ -154,15 +166,11 @@ fun ExpressiveGroupedRow(
         animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "rowColor"
     )
-    val contentColor by animateColorAsState(
-        targetValue = if (selected) {
-            MaterialTheme.colorScheme.onPrimaryContainer
-        } else {
-            MaterialTheme.colorScheme.onSurface
-        },
-        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
-        label = "rowContentColor"
-    )
+    val contentColor = if (selected) {
+        MaterialTheme.colorScheme.onPrimaryContainer
+    } else {
+        MaterialTheme.colorScheme.onSurface
+    }
     // Use Material 3 Fixed tonal roles so icon badges stay crisp & pastel in both light and dark modes
     val iconBg = when {
         useTertiaryBadge -> MaterialTheme.colorScheme.tertiaryFixed
@@ -175,11 +183,12 @@ fun ExpressiveGroupedRow(
 
     Surface(
         shape = shape,
-        color = containerColor,
+        color = Color.Transparent,
         contentColor = contentColor,
         modifier = Modifier
             .fillMaxWidth()
             .clip(shape)
+            .drawBehind { drawRect(containerColorState.value) }
             .then(if (onClick != null) Modifier.clickable(role = Role.Button, onClick = onClick) else Modifier)
     ) {
         Row(
@@ -290,7 +299,7 @@ fun LiveGlanceHeroCard(
         !readiness.postNotificationsGranted -> "Grant notifications"
         !readiness.promotedLiveUpdatesAllowed -> "Enable Live Updates"
         activeLiveCount > 0 -> "$activeLiveCount live · $enabledModuleCount active"
-        else -> "Ready · $enabledModuleCount of 12 enabled"
+        else -> "Ready · $enabledModuleCount of ${FeatureModule.entries.size} enabled"
     }
     val helperCaption = when {
         !ready -> "Tap pill to enable promoted Live Updates in Settings"
@@ -309,117 +318,124 @@ fun LiveGlanceHeroCard(
                 .padding(horizontal = 20.dp, vertical = 22.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            // Dynamic-colored Material 3 Expressive illustration
+            // Dynamic-colored Material 3 Expressive illustration (cached brushes in drawWithCache)
             Box(
                 modifier = Modifier
                     .fillMaxWidth()
                     .height(170.dp),
                 contentAlignment = Alignment.Center
             ) {
-                Canvas(modifier = Modifier.fillMaxSize()) {
-                    val cx = size.width / 2f
-                    val cy = size.height / 2f
+                Spacer(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .drawWithCache {
+                            val cx = size.width / 2f
+                            val cy = size.height / 2f
+                            val cardW = 192.dp.toPx()
+                            val cardH = 104.dp.toPx()
+                            val cardLeft = cx - cardW / 2f + 4.dp.toPx()
+                            val cardTop = cy - cardH / 2f + 12.dp.toPx()
 
-                    // Ambient dual-circle dynamic backdrop
-                    drawCircle(
-                        color = primaryContainer.copy(alpha = 0.45f),
-                        radius = size.minDimension * 0.46f,
-                        center = Offset(cx - 26.dp.toPx(), cy + 6.dp.toPx())
-                    )
-                    drawCircle(
-                        color = secondaryContainer.copy(alpha = 0.50f),
-                        radius = size.minDimension * 0.30f,
-                        center = Offset(cx + 58.dp.toPx(), cy - 22.dp.toPx())
-                    )
-
-                    // Tilted tertiaryFixed accent card behind
-                    rotate(degrees = -9f, pivot = Offset(cx, cy + 12.dp.toPx())) {
-                        drawRoundRect(
-                            color = tertiaryFixed.copy(alpha = 0.88f),
-                            topLeft = Offset(cx - 94.dp.toPx(), cy - 42.dp.toPx()),
-                            size = Size(184.dp.toPx(), 102.dp.toPx()),
-                            cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx())
-                        )
-                    }
-
-                    // Top floating status-bar Live Update pill using pure dynamic primary/primaryFixed tones
-                    drawRoundRect(
-                        brush = Brush.horizontalGradient(
-                            colors = listOf(primary, primaryFixed)
-                        ),
-                        topLeft = Offset(cx - 48.dp.toPx(), cy - 68.dp.toPx()),
-                        size = Size(96.dp.toPx(), 24.dp.toPx()),
-                        cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
-                    )
-                    drawCircle(
-                        color = onPrimary,
-                        radius = 4.dp.toPx(),
-                        center = Offset(cx - 33.dp.toPx(), cy - 56.dp.toPx())
-                    )
-                    drawRoundRect(
-                        color = onPrimary.copy(alpha = 0.88f),
-                        topLeft = Offset(cx - 21.dp.toPx(), cy - 59.dp.toPx()),
-                        size = Size(54.dp.toPx(), 6.dp.toPx()),
-                        cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
-                    )
-
-                    // Tilted foreground Live Update card with primary -> primaryContainer gradient
-                    rotate(degrees = 3f, pivot = Offset(cx, cy + 8.dp.toPx())) {
-                        val cardW = 192.dp.toPx()
-                        val cardH = 104.dp.toPx()
-                        val cardLeft = cx - cardW / 2f + 4.dp.toPx()
-                        val cardTop = cy - cardH / 2f + 12.dp.toPx()
-
-                        drawRoundRect(
-                            brush = Brush.linearGradient(
+                            val pillBrush = Brush.horizontalGradient(
+                                colors = listOf(primary, primaryFixed)
+                            )
+                            val cardBrush = Brush.linearGradient(
                                 colors = listOf(primary, primaryContainer),
                                 start = Offset(cardLeft, cardTop),
                                 end = Offset(cardLeft + cardW, cardTop + cardH)
-                            ),
-                            topLeft = Offset(cardLeft, cardTop),
-                            size = Size(cardW, cardH),
-                            cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx())
-                        )
-
-                        // Rounded live badge chip on top-left
-                        drawRoundRect(
-                            color = primaryFixed.copy(alpha = 0.92f),
-                            topLeft = Offset(cardLeft + 20.dp.toPx(), topOffset(cardTop, 22.dp.toPx())),
-                            size = Size(28.dp.toPx(), 22.dp.toPx()),
-                            cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx())
-                        )
-
-                        // Metric & progress bars inside card
-                        drawRoundRect(
-                            color = onPrimary.copy(alpha = 0.92f),
-                            topLeft = Offset(cardLeft + 58.dp.toPx(), cardTop + 24.dp.toPx()),
-                            size = Size(106.dp.toPx(), 9.dp.toPx()),
-                            cornerRadius = CornerRadius(4.5.dp.toPx(), 4.5.dp.toPx())
-                        )
-                        drawRoundRect(
-                            color = onPrimary.copy(alpha = 0.36f),
-                            topLeft = Offset(cardLeft + 58.dp.toPx(), cardTop + 42.dp.toPx()),
-                            size = Size(110.dp.toPx(), 7.dp.toPx()),
-                            cornerRadius = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx())
-                        )
-                        drawRoundRect(
-                            color = tertiaryFixed.copy(alpha = 0.95f),
-                            topLeft = Offset(cardLeft + 58.dp.toPx(), cardTop + 42.dp.toPx()),
-                            size = Size(72.dp.toPx(), 7.dp.toPx()),
-                            cornerRadius = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx())
-                        )
-
-                        // Four bottom indicator dots
-                        val dotY = cardTop + cardH - 22.dp.toPx()
-                        for (i in 0 until 4) {
-                            drawCircle(
-                                color = onPrimary.copy(alpha = 0.72f),
-                                radius = 3.2.dp.toPx(),
-                                center = Offset(cardLeft + 24.dp.toPx() + i * 11.dp.toPx(), dotY)
                             )
+                            onDrawBehind {
+                                // Ambient dual-circle dynamic backdrop
+                                drawCircle(
+                                    color = primaryContainer.copy(alpha = 0.45f),
+                                    radius = size.minDimension * 0.46f,
+                                    center = Offset(cx - 26.dp.toPx(), cy + 6.dp.toPx())
+                                )
+                                drawCircle(
+                                    color = secondaryContainer.copy(alpha = 0.50f),
+                                    radius = size.minDimension * 0.30f,
+                                    center = Offset(cx + 58.dp.toPx(), cy - 22.dp.toPx())
+                                )
+
+                                // Tilted tertiaryFixed accent card behind
+                                rotate(degrees = -9f, pivot = Offset(cx, cy + 12.dp.toPx())) {
+                                    drawRoundRect(
+                                        color = tertiaryFixed.copy(alpha = 0.88f),
+                                        topLeft = Offset(cx - 94.dp.toPx(), cy - 42.dp.toPx()),
+                                        size = Size(184.dp.toPx(), 102.dp.toPx()),
+                                        cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx())
+                                    )
+                                }
+
+                                // Top floating status-bar Live Update pill using pure dynamic primary/primaryFixed tones
+                                drawRoundRect(
+                                    brush = pillBrush,
+                                    topLeft = Offset(cx - 48.dp.toPx(), cy - 68.dp.toPx()),
+                                    size = Size(96.dp.toPx(), 24.dp.toPx()),
+                                    cornerRadius = CornerRadius(12.dp.toPx(), 12.dp.toPx())
+                                )
+                                drawCircle(
+                                    color = onPrimary,
+                                    radius = 4.dp.toPx(),
+                                    center = Offset(cx - 33.dp.toPx(), cy - 56.dp.toPx())
+                                )
+                                drawRoundRect(
+                                    color = onPrimary.copy(alpha = 0.88f),
+                                    topLeft = Offset(cx - 21.dp.toPx(), cy - 59.dp.toPx()),
+                                    size = Size(54.dp.toPx(), 6.dp.toPx()),
+                                    cornerRadius = CornerRadius(3.dp.toPx(), 3.dp.toPx())
+                                )
+
+                                // Tilted foreground Live Update card with primary -> primaryContainer gradient
+                                rotate(degrees = 3f, pivot = Offset(cx, cy + 8.dp.toPx())) {
+                                    drawRoundRect(
+                                        brush = cardBrush,
+                                        topLeft = Offset(cardLeft, cardTop),
+                                        size = Size(cardW, cardH),
+                                        cornerRadius = CornerRadius(22.dp.toPx(), 22.dp.toPx())
+                                    )
+
+                                    // Rounded live badge chip on top-left
+                                    drawRoundRect(
+                                        color = primaryFixed.copy(alpha = 0.92f),
+                                        topLeft = Offset(cardLeft + 20.dp.toPx(), topOffset(cardTop, 22.dp.toPx())),
+                                        size = Size(28.dp.toPx(), 22.dp.toPx()),
+                                        cornerRadius = CornerRadius(7.dp.toPx(), 7.dp.toPx())
+                                    )
+
+                                    // Metric & progress bars inside card
+                                    drawRoundRect(
+                                        color = onPrimary.copy(alpha = 0.92f),
+                                        topLeft = Offset(cardLeft + 58.dp.toPx(), cardTop + 24.dp.toPx()),
+                                        size = Size(106.dp.toPx(), 9.dp.toPx()),
+                                        cornerRadius = CornerRadius(4.5.dp.toPx(), 4.5.dp.toPx())
+                                    )
+                                    drawRoundRect(
+                                        color = onPrimary.copy(alpha = 0.36f),
+                                        topLeft = Offset(cardLeft + 58.dp.toPx(), cardTop + 42.dp.toPx()),
+                                        size = Size(110.dp.toPx(), 7.dp.toPx()),
+                                        cornerRadius = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx())
+                                    )
+                                    drawRoundRect(
+                                        color = tertiaryFixed.copy(alpha = 0.95f),
+                                        topLeft = Offset(cardLeft + 58.dp.toPx(), cardTop + 42.dp.toPx()),
+                                        size = Size(72.dp.toPx(), 7.dp.toPx()),
+                                        cornerRadius = CornerRadius(3.5.dp.toPx(), 3.5.dp.toPx())
+                                    )
+
+                                    // Four bottom indicator dots
+                                    val dotY = cardTop + cardH - 22.dp.toPx()
+                                    for (i in 0 until 4) {
+                                        drawCircle(
+                                            color = onPrimary.copy(alpha = 0.72f),
+                                            radius = 3.2.dp.toPx(),
+                                            center = Offset(cardLeft + 24.dp.toPx() + i * 11.dp.toPx(), dotY)
+                                        )
+                                    }
+                                }
+                            }
                         }
-                    }
-                }
+                )
             }
 
             Spacer(Modifier.height(8.dp))
@@ -513,7 +529,7 @@ fun FloatingExpressiveNavDock(
             ) {
                 MainTab.entries.forEach { tab ->
                     val isSelected = tab == currentTab
-                    val pillBg by animateColorAsState(
+                    val pillBgState = animateColorAsState(
                         targetValue = if (isSelected) {
                             MaterialTheme.colorScheme.onPrimaryFixed
                         } else {
@@ -539,9 +555,9 @@ fun FloatingExpressiveNavDock(
 
                     Row(
                         modifier = Modifier
-                            .height(44.dp)
+                            .height(48.dp)
                             .clip(CircleShape)
-                            .background(pillBg)
+                            .drawBehind { drawRect(pillBgState.value) }
                             .semantics { selected = isSelected }
                             .clickable(role = Role.Tab) { onSelectTab(tab) }
                             .padding(horizontal = horizontalPad),
@@ -604,8 +620,8 @@ fun FloatingExpressiveNavDock(
  */
 @Composable
 fun EdgeToEdgeTopScrim(
-    extraHeight: Dp = 32.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    extraHeight: Dp = 32.dp
 ) {
     val surface = glancePageBackground()
     val statusTop = WindowInsets.statusBars.asPaddingValues().calculateTopPadding()
@@ -613,14 +629,15 @@ fun EdgeToEdgeTopScrim(
         modifier = modifier
             .fillMaxWidth()
             .height(statusTop + extraHeight)
-            .background(
-                Brush.verticalGradient(
+            .drawWithCache {
+                val brush = Brush.verticalGradient(
                     0.0f to surface,
                     0.50f to surface.copy(alpha = 0.90f),
                     0.80f to surface.copy(alpha = 0.42f),
                     1.0f to Color.Transparent
                 )
-            )
+                onDrawBehind { drawRect(brush) }
+            }
     )
 }
 
@@ -630,8 +647,8 @@ fun EdgeToEdgeTopScrim(
  */
 @Composable
 fun EdgeToEdgeBottomScrim(
-    extraHeight: Dp = 116.dp,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    extraHeight: Dp = 116.dp
 ) {
     val surface = glancePageBackground()
     val navBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -639,14 +656,15 @@ fun EdgeToEdgeBottomScrim(
         modifier = modifier
             .fillMaxWidth()
             .height(navBottom + extraHeight)
-            .background(
-                Brush.verticalGradient(
+            .drawWithCache {
+                val brush = Brush.verticalGradient(
                     0.0f to Color.Transparent,
                     0.28f to surface.copy(alpha = 0.46f),
                     0.66f to surface.copy(alpha = 0.90f),
                     1.0f to surface
                 )
-            )
+                onDrawBehind { drawRect(brush) }
+            }
     )
 }
 
@@ -668,6 +686,23 @@ fun ExpressiveSearchBar(
 ) {
     val keyboardController = LocalSoftwareKeyboardController.current
     var isFocused by remember { mutableStateOf(false) }
+    val textFieldState = rememberTextFieldState(initialText = query)
+    val currentQuery by rememberUpdatedState(query)
+    val currentOnQueryChange by rememberUpdatedState(onQueryChange)
+
+    LaunchedEffect(query) {
+        if (textFieldState.text.toString() != query) {
+            textFieldState.setTextAndPlaceCursorAtEnd(query)
+        }
+    }
+
+    LaunchedEffect(textFieldState) {
+        snapshotFlow { textFieldState.text.toString() }.collect { latest ->
+            if (latest != currentQuery) {
+                currentOnQueryChange(latest)
+            }
+        }
+    }
 
     val searchIconTint by animateColorAsState(
         targetValue = if (isFocused || query.isNotEmpty()) {
@@ -704,9 +739,8 @@ fun ExpressiveSearchBar(
                 contentAlignment = Alignment.CenterStart
             ) {
                 BasicTextField(
-                    value = query,
-                    onValueChange = onQueryChange,
-                    singleLine = true,
+                    state = textFieldState,
+                    lineLimits = TextFieldLineLimits.SingleLine,
                     textStyle = MaterialTheme.typography.bodyLarge.copy(
                         color = MaterialTheme.colorScheme.onSurface
                     ),
@@ -714,20 +748,15 @@ fun ExpressiveSearchBar(
                     keyboardOptions = KeyboardOptions(
                         imeAction = if (onSubmit != null) ImeAction.Search else ImeAction.Done
                     ),
-                    keyboardActions = KeyboardActions(
-                        onSearch = {
-                            keyboardController?.hide()
-                            onSubmit?.invoke()
-                        },
-                        onDone = {
-                            keyboardController?.hide()
-                        }
-                    ),
+                    onKeyboardAction = {
+                        keyboardController?.hide()
+                        if (onSubmit != null) onSubmit()
+                    },
                     modifier = Modifier
                         .fillMaxWidth()
                         .onFocusChanged { isFocused = it.isFocused },
-                    decorationBox = { innerTextField ->
-                        if (query.isEmpty()) {
+                    decorator = { innerTextField ->
+                        if (textFieldState.text.isEmpty()) {
                             Text(
                                 text = placeholder,
                                 style = MaterialTheme.typography.bodyLarge,
@@ -748,7 +777,7 @@ fun ExpressiveSearchBar(
             ) {
                 Box(
                     modifier = Modifier
-                        .size(36.dp)
+                        .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                         .clip(CircleShape)
                         .clickable(role = Role.Button) {
                             onQueryChange("")
@@ -791,7 +820,7 @@ fun ExpressiveSearchBar(
                             color = MaterialTheme.colorScheme.primary,
                             contentColor = MaterialTheme.colorScheme.onPrimary,
                             modifier = Modifier
-                                .size(38.dp)
+                                .sizeIn(minWidth = 48.dp, minHeight = 48.dp)
                                 .clip(CircleShape)
                                 .clickable(role = Role.Button) {
                                     keyboardController?.hide()

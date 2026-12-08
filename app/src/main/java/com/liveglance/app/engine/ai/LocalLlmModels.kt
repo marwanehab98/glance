@@ -1,5 +1,7 @@
 package com.liveglance.app.engine.ai
 
+import androidx.compose.runtime.Immutable
+
 enum class LlmBackendPreference(val key: String, val label: String) {
     AUTO("AUTO", "Auto (GPU → CPU)"),
     GPU("GPU", "GPU"),
@@ -11,6 +13,7 @@ enum class LlmBackendPreference(val key: String, val label: String) {
     }
 }
 
+@Immutable
 data class LocalLlmModelSpec(
     val id: String,
     val displayName: String,
@@ -19,7 +22,8 @@ data class LocalLlmModelSpec(
     val fileName: String,
     val downloadUrl: String,
     val expectedSizeBytes: Long,
-    val minValidBytes: Long
+    val minValidBytes: Long,
+    val expectedSha256: String? = null
 ) {
     val sizeLabel: String
         get() = formatBytes(expectedSizeBytes)
@@ -32,9 +36,10 @@ object LocalLlmCatalog {
         subtitle = "Google DeepMind · Best English & Arabic accuracy",
         license = "Apache 2.0 · Free & offline",
         fileName = "gemma-4-E2B-it.litertlm",
-        downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/main/gemma-4-E2B-it.litertlm",
+        downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/2e12bfd869b2962984f97a1f2a26807316d534cc/gemma-4-E2B-it.litertlm",
         expectedSizeBytes = 2_588_147_712L,
-        minValidBytes = 1_800_000_000L
+        minValidBytes = 1_800_000_000L,
+        expectedSha256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"
     )
 
     val QWEN3_0_6B = LocalLlmModelSpec(
@@ -43,9 +48,10 @@ object LocalLlmCatalog {
         subtitle = "Compact & fast · Multilingual · Lower RAM",
         license = "Apache 2.0 · Free & offline",
         fileName = "Qwen3-0.6B.litertlm",
-        downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/main/Qwen3-0.6B.litertlm",
+        downloadUrl = "https://huggingface.co/litert-community/Qwen3-0.6B/resolve/8d42ab5f1db14cad987fac57aeb17d070f9e180d/Qwen3-0.6B.litertlm",
         expectedSizeBytes = 613_722_264L,
-        minValidBytes = 400_000_000L
+        minValidBytes = 400_000_000L,
+        expectedSha256 = "c5f39b4191926786c3e6668b62af4d6eb15248dfc7a5348252a9b406f33f2108"
     )
 
     val presets: List<LocalLlmModelSpec> = listOf(GEMMA_4_E2B, QWEN3_0_6B)
@@ -55,6 +61,7 @@ object LocalLlmCatalog {
     fun findPreset(id: String): LocalLlmModelSpec? = presets.firstOrNull { it.id == id }
 }
 
+@Immutable
 data class InstalledLlmModel(
     val id: String,
     val displayName: String,
@@ -64,6 +71,7 @@ data class InstalledLlmModel(
     val isCustom: Boolean
 )
 
+@Immutable
 sealed interface LlmDownloadState {
     data object Idle : LlmDownloadState
     data class Downloading(
@@ -80,6 +88,7 @@ sealed interface LlmDownloadState {
     data class Error(val message: String) : LlmDownloadState
 }
 
+@Immutable
 sealed interface LlmEngineStatus {
     data object Unloaded : LlmEngineStatus
     data class Loading(val modelName: String) : LlmEngineStatus
@@ -99,6 +108,7 @@ data class NotificationClassificationInput(
     val isOngoing: Boolean = false
 )
 
+@Immutable
 data class LlmClassificationResult(
     val isLiveUpdate: Boolean,
     val stage: String,

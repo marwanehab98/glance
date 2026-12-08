@@ -9,9 +9,13 @@ import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Typeface
 import android.util.LruCache
+import androidx.core.graphics.createBitmap
+import androidx.core.graphics.toColorInt
 import com.liveglance.app.core.network.HttpClient
 import okhttp3.OkHttpClient
 import okhttp3.Request
+import java.io.ByteArrayOutputStream
+import java.util.Locale
 
 /**
  * Fetches & caches ESPN team crests over HTTPS and renders transparent edge-to-edge
@@ -20,7 +24,13 @@ import okhttp3.Request
 object SportsBadgeRenderer {
     private const val SINGLE_SIZE_PX = 128
     private const val DUAL_SIZE_PX = 192
-    private val logoCache = LruCache<String, Bitmap>(48)
+    private const val MAX_LOGO_BYTES = 2 * 1024 * 1024 // 2 MB download cap
+    private const val LOGO_CACHE_KB = 4 * 1024 // 4 MB memory cap
+
+    private val logoCache = object : LruCache<String, Bitmap>(LOGO_CACHE_KB) {
+        override fun sizeOf(key: String, value: Bitmap): Int =
+            (value.allocationByteCount / 1024).coerceAtLeast(1)
+    }
 
     fun renderTeamCrest(
         logoUrl: String,
@@ -42,7 +52,7 @@ object SportsBadgeRenderer {
         logo: Bitmap?,
         clubColor: Int
     ): Bitmap {
-        val out = Bitmap.createBitmap(SINGLE_SIZE_PX, SINGLE_SIZE_PX, Bitmap.Config.ARGB_8888)
+        val out = createBitmap(SINGLE_SIZE_PX, SINGLE_SIZE_PX)
         val canvas = Canvas(out)
         val size = SINGLE_SIZE_PX.toFloat()
         val center = size / 2f
@@ -63,7 +73,7 @@ object SportsBadgeRenderer {
             val bgPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { color = clubColor }
             canvas.drawCircle(center, center, center - 2f, bgPaint)
 
-            val label = abbr.take(3).uppercase().ifBlank { "?" }
+            val label = abbr.take(3).uppercase(Locale.ROOT).ifBlank { "?" }
             val textPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
                 color = contrastTextColor(clubColor)
                 textSize = if (label.length >= 3) 34f else 40f
@@ -93,6 +103,18 @@ object SportsBadgeRenderer {
         )
     }
 
+    internal fun compositePreRenderedCrests(
+        homeCrest: Bitmap,
+        awayCrest: Bitmap
+    ): Bitmap {
+        val out = createBitmap(DUAL_SIZE_PX, DUAL_SIZE_PX)
+        val canvas = Canvas(out)
+        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+        canvas.drawBitmap(homeCrest, null, RectF(0f, 4f, 114f, 118f), bmpPaint)
+        canvas.drawBitmap(awayCrest, null, RectF(78f, 74f, 192f, 188f), bmpPaint)
+        return out
+    }
+
     internal fun compositeDualCrest(
         homeAbbr: String,
         awayAbbr: String,
@@ -101,18 +123,14 @@ object SportsBadgeRenderer {
         homeColor: Int,
         awayColor: Int
     ): Bitmap {
-        val out = Bitmap.createBitmap(DUAL_SIZE_PX, DUAL_SIZE_PX, Bitmap.Config.ARGB_8888)
-        val canvas = Canvas(out)
-        val bmpPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
-
-        // Pure transparent canvas with two large, crisp crests (top-left Home, bottom-right Away)
         val homeSingle = renderSingleCrestBitmap(homeAbbr, homeLogo, homeColor)
         val awaySingle = renderSingleCrestBitmap(awayAbbr, awayLogo, awayColor)
-
-        canvas.drawBitmap(homeSingle, null, RectF(0f, 4f, 114f, 118f), bmpPaint)
-        canvas.drawBitmap(awaySingle, null, RectF(78f, 74f, 192f, 188f), bmpPaint)
-
-        return out
+        return try {
+            compositePreRenderedCrests(homeSingle, awaySingle)
+        } finally {
+            homeSingle.recycle()
+            awaySingle.recycle()
+        }
     }
 
     /**
@@ -150,7 +168,7 @@ object SportsBadgeRenderer {
     fun estimateMatchProgress(state: String, shortDetail: String): Int {
         if (state == "pre") return 5
         if (state == "post") return 100
-        val upper = shortDetail.uppercase()
+        val upper = shortDetail.uppercase(Locale.ROOT)
         if (upper.contains("HT") || upper.contains("HALF")) return 50
         if (upper.contains("FT") || upper.contains("FINAL")) return 100
         // Soccer minute format: "67'", "45+2'", "90+4'"
@@ -180,9 +198,15 @@ object SportsBadgeRenderer {
         if (url.isBlank() || !url.startsWith("https://")) return null
         logoCache.get(url)?.let { return it }
         return runCatching {
-            client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+            val req = Request.Builder()
+                .url(url)
+                .header("Accept", "image/*")
+                .build()
+            client.newCall(req).execute().use { resp ->
                 if (!resp.isSuccessful) return null
-                val bytes = resp.body.bytes()
+                val contentLength = resp.body.contentLength()
+                if (contentLength > MAX_LOGO_BYTES) return null
+                val bytes = readBoundedBytes(resp.body.byteStream(), MAX_LOGO_BYTES) ?: return null
                 if (bytes.isEmpty()) return null
                 val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
                 BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
@@ -198,10 +222,26 @@ object SportsBadgeRenderer {
         }.getOrNull()
     }
 
+    private fun readBoundedBytes(stream: java.io.InputStream, maxBytes: Int): ByteArray? {
+        val out = ByteArrayOutputStream()
+        val buf = ByteArray(16 * 1024)
+        var total = 0
+        stream.use { input ->
+            while (true) {
+                val read = input.read(buf)
+                if (read == -1) break
+                total += read
+                if (total > maxBytes) return null
+                out.write(buf, 0, read)
+            }
+        }
+        return out.toByteArray()
+    }
+
     internal fun parseClubColor(hex: String, fallback: Int): Int {
         val cleaned = hex.trim().removePrefix("#")
         if (cleaned.length != 6) return fallback
-        return runCatching { Color.parseColor("#$cleaned") }.getOrDefault(fallback)
+        return runCatching { "#$cleaned".toColorInt() }.getOrDefault(fallback)
     }
 
     private fun contrastTextColor(bg: Int): Int {

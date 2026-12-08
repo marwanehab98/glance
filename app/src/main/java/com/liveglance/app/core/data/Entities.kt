@@ -1,8 +1,25 @@
 package com.liveglance.app.core.data
 
+import androidx.annotation.Keep
+import androidx.compose.runtime.Immutable
 import androidx.room.Entity
 import androidx.room.PrimaryKey
+import kotlinx.serialization.Serializable
 
+@Keep
+@Serializable
+enum class WatchedAppCategory(val key: String) {
+    FOOD("FOOD"),
+    PACKAGE("PACKAGE"),
+    AIRLINE("AIRLINE");
+
+    companion object {
+        fun fromKey(key: String): WatchedAppCategory? =
+            entries.firstOrNull { it.key.equals(key, ignoreCase = true) }
+    }
+}
+
+@Immutable
 @Entity(tableName = "sports_teams")
 data class SportsTeamEntity(
     @PrimaryKey val id: String, // e.g. "soccer:eng.1:364"
@@ -13,6 +30,7 @@ data class SportsTeamEntity(
     val abbreviation: String
 )
 
+@Immutable
 @Entity(tableName = "finance_tickers")
 data class FinanceTickerEntity(
     @PrimaryKey val symbol: String, // e.g. "AAPL"
@@ -22,13 +40,15 @@ data class FinanceTickerEntity(
     val lastUpdatedMs: Long = 0L
 )
 
-@Entity(tableName = "watched_apps")
+@Immutable
+@Entity(tableName = "watched_apps", primaryKeys = ["packageName", "category"])
 data class WatchedAppEntity(
-    @PrimaryKey val packageName: String,
+    val packageName: String,
     val appName: String,
     val category: String // "FOOD", "PACKAGE", "AIRLINE"
 )
 
+@Immutable
 @Entity(tableName = "tracked_flights")
 data class TrackedFlightEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -43,6 +63,7 @@ data class TrackedFlightEntity(
     val source: String = "MANUAL" // "MANUAL" or "CALENDAR"
 )
 
+@Immutable
 @Entity(tableName = "activity_logs")
 data class ActivityLogEntity(
     @PrimaryKey(autoGenerate = true) val id: Long = 0,
@@ -57,6 +78,7 @@ data class ActivityLogEntity(
     val notificationId: Int
 )
 
+@Immutable
 @Entity(tableName = "dismissed_alerts")
 data class DismissedAlertEntity(
     @PrimaryKey val dedupKey: String,

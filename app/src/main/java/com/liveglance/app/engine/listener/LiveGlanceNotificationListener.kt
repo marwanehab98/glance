@@ -6,6 +6,8 @@ import android.os.Build
 import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
+import android.text.format.DateFormat
+import android.util.Log
 import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.AppSettings
 import com.liveglance.app.core.data.FeatureModule
@@ -22,8 +24,10 @@ import com.liveglance.app.engine.ai.LocalLlmNotificationClassifier
 import com.liveglance.app.engine.ai.NotificationClassificationInput
 import com.liveglance.app.engine.device.BluetoothMonitor
 import com.liveglance.app.engine.device.FlashlightController
+import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
@@ -35,14 +39,39 @@ import java.util.concurrent.ConcurrentHashMap
 
 class LiveGlanceNotificationListener : NotificationListenerService() {
 
-    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
+        Log.e(TAG, "Uncaught listener coroutine exception", throwable)
+    }
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val recentFingerprints = ConcurrentHashMap<String, Long>()
+    private val pendingDeliveredCancelJobs = ConcurrentHashMap<Int, Job>()
+
+    @Volatile
+    private var cachedSettings: AppSettings? = null
+    @Volatile
+    private var cachedWatchedPackages: Set<String>? = null
+    private var observerJob: Job? = null
 
     override fun onListenerConnected() {
         super.onListenerConnected()
         // Host Flashlight & Bluetooth battery callbacks inside the system-bound listener
         FlashlightController.register(this)
         BluetoothMonitor.registerBatteryReceiver(this)
+        startStateObservers()
+    }
+
+    private fun startStateObservers() {
+        observerJob?.cancel()
+        observerJob = scope.launch {
+            launch {
+                PreferencesStore(applicationContext).settingsFlow.collect { cachedSettings = it }
+            }
+            launch {
+                AppDatabase.getInstance(applicationContext).watchedAppDao().observeAll().collect { list ->
+                    cachedWatchedPackages = list.map { it.packageName }.toSet()
+                }
+            }
+        }
     }
 
     override fun onDestroy() {
@@ -79,6 +108,21 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
 
     private fun handleNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
         if (sbn.packageName == packageName) return
+
+        // Fast-path synchronous short-circuit before waking coroutines/SQLite when all listener modules are off
+        val snapshotSettings = cachedSettings
+        if (snapshotSettings != null) {
+            val anyListenerModuleOn = FeatureModule.listenerDependentModules.any { snapshotSettings.isEnabled(it) }
+            if (!anyListenerModuleOn) return
+            val watchedPkgs = cachedWatchedPackages
+            if (watchedPkgs != null &&
+                sbn.packageName !in watchedPkgs &&
+                !isKnownSystemMirrorPackage(sbn.packageName)
+            ) {
+                return
+            }
+        }
+
         val notif = sbn.notification ?: return
 
         // Drop Android group summary notifications (prevents duplicate Activity entries)
@@ -130,9 +174,9 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             val db = AppDatabase.getInstance(applicationContext)
             val publisher = LiveUpdatePublisher(applicationContext, db)
 
-            // 1. Watched user-selected apps (#11 Food, #12 Package, #16 Airline) — classified by on-device LLM
-            val watched = db.watchedAppDao().findByPackage(sbn.packageName)
-            if (watched != null) {
+            // 1. Watched user-selected apps (#11 Food, #12 Package, #16 Airline) — supports multi-category apps
+            val watchedEntries = db.watchedAppDao().findByPackage(sbn.packageName)
+            for (watched in watchedEntries) {
                 val input = NotificationClassificationInput(
                     category = watched.category,
                     appName = watched.appName,
@@ -144,23 +188,25 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                     hasProgress = hasProgress,
                     isOngoing = isOngoing
                 )
-                when (watched.category) {
+                val handled = when (watched.category) {
                     "FOOD" -> if (prefs.isEnabled(FeatureModule.FOOD_ORDERS)) {
                         val posted = handleFoodOrder(publisher, sbn, watched.appName, input)
                         dismissOriginalIfEnabled(prefs, FeatureModule.FOOD_ORDERS, sbn, posted)
-                        return@launch
-                    }
+                        posted
+                    } else false
                     "PACKAGE" -> if (prefs.isEnabled(FeatureModule.PACKAGE_DELIVERY)) {
                         val posted = handlePackage(publisher, sbn, watched.appName, input)
                         dismissOriginalIfEnabled(prefs, FeatureModule.PACKAGE_DELIVERY, sbn, posted)
-                        return@launch
-                    }
+                        posted
+                    } else false
                     "AIRLINE" -> if (prefs.isEnabled(FeatureModule.TRAVEL)) {
                         val posted = handleAirline(publisher, sbn, watched.appName, title, input)
                         dismissOriginalIfEnabled(prefs, FeatureModule.TRAVEL, sbn, posted)
-                        return@launch
-                    }
+                        posted
+                    } else false
+                    else -> false
                 }
+                if (handled) return@launch
             }
 
             // 2. #17 Bedtime mirror from Google Clock
@@ -184,6 +230,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                 val res = publisher.publish(
                     LiveUpdateRequest(
                         module = FeatureModule.SEVERE_ALERTS,
+                        notificationId = FeatureModule.SEVERE_ALERTS.mirroredNotificationId,
                         dedupKey = "weather_mirror_${title.hashCode()}",
                         title = title.ifBlank { "Severe weather alert" },
                         shortChipText = "Alert",
@@ -214,7 +261,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                 val res = publisher.publish(
                     LiveUpdateRequest(
                         module = FeatureModule.UPCOMING,
-                        notificationId = 1099,
+                        notificationId = FeatureModule.UPCOMING.notificationIdFor(sbn.key),
                         dedupKey = "reminder_${sbn.key.hashCode()}",
                         title = title.ifBlank { if (chip == "B-day") "Birthday" else "Upcoming" },
                         shortChipText = chip,
@@ -263,7 +310,8 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         input: NotificationClassificationInput
     ): Boolean {
         val parsed = LocalLlmNotificationClassifier.classifyFoodOrder(applicationContext, input) ?: return false
-        val notifId = FeatureModule.FOOD_ORDERS.baseNotificationId + (sbn.packageName.hashCode() and 0x1F)
+        val notifId = FeatureModule.FOOD_ORDERS.notificationIdFor(sbn.packageName)
+        pendingDeliveredCancelJobs.remove(notifId)?.cancel()
         val segments = listOf(
             ProgressSegmentSpec(25, 0xFF4C5CEB.toInt()),
             ProgressSegmentSpec(25, 0xFF2979FF.toInt()),
@@ -307,10 +355,12 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         )
 
         if (parsed.stage == FoodStage.DELIVERED && res.posted) {
-            scope.launch {
+            val job = scope.launch {
                 delay(5 * 60_000L)
                 publisher.cancel(notifId)
+                pendingDeliveredCancelJobs.remove(notifId)
             }
+            pendingDeliveredCancelJobs.put(notifId, job)?.cancel()
         }
         return res.posted
     }
@@ -322,7 +372,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         input: NotificationClassificationInput
     ): Boolean {
         val parsed = LocalLlmNotificationClassifier.classifyPackageUpdate(applicationContext, input) ?: return false
-        val notifId = FeatureModule.PACKAGE_DELIVERY.baseNotificationId + (sbn.packageName.hashCode() and 0x1F)
+        val notifId = FeatureModule.PACKAGE_DELIVERY.notificationIdFor(sbn.packageName)
         val segments = listOf(
             ProgressSegmentSpec(34, 0xFF4C5CEB.toInt()),
             ProgressSegmentSpec(33, 0xFF2979FF.toInt()),
@@ -378,6 +428,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.TRAVEL,
+                notificationId = FeatureModule.TRAVEL.mirroredNotificationId,
                 dedupKey = "airline_${parsed.flightNumber ?: sbn.packageName}_${parsed.status}",
                 title = listOfNotNull(parsed.flightNumber, parsed.status).joinToString(" · ").ifBlank { fallbackTitle },
                 subText = appName,
@@ -400,7 +451,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         val am = getSystemService(AlarmManager::class.java)
         val nextAlarmMs = am?.nextAlarmClock?.triggerTime
         val alarmLabel = nextAlarmMs?.let {
-            SimpleDateFormat("h:mm a", Locale.getDefault()).format(Date(it))
+            DateFormat.getTimeFormat(applicationContext).format(Date(it))
         }
         val etaMin = OrderPackageParser.extractEtaMinutes("$title $body") ?: 25
         val targetMs = System.currentTimeMillis() + etaMin * 60_000L
@@ -420,6 +471,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.BEDTIME,
+                notificationId = FeatureModule.BEDTIME.mirroredNotificationId,
                 dedupKey = "bedtime_${SimpleDateFormat("yyyyMMdd", Locale.US).format(Date())}",
                 title = "Upcoming bedtime",
                 shortChipText = "${etaMin}m",
@@ -430,5 +482,18 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             )
         )
         return res.posted
+    }
+
+    private fun isKnownSystemMirrorPackage(pkg: String): Boolean =
+        pkg == "com.google.android.deskclock" ||
+            pkg == "com.google.android.calendar" ||
+            pkg == "com.google.android.apps.tasks" ||
+            pkg == "com.google.android.googlequicksearchbox" ||
+            pkg.contains("weather", ignoreCase = true) ||
+            pkg.contains("bisto", ignoreCase = true) ||
+            pkg.contains("buds", ignoreCase = true)
+
+    companion object {
+        private const val TAG = "LiveGlanceNotifListener"
     }
 }

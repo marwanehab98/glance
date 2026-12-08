@@ -2,6 +2,8 @@ package com.liveglance.app.engine.weather
 
 import androidx.annotation.DrawableRes
 import com.liveglance.app.R
+import java.time.LocalDateTime
+import java.util.Locale
 import kotlin.math.roundToInt
 
 sealed class SmartWeatherDecision {
@@ -73,7 +75,7 @@ object WeatherIconMapper {
 
     @DrawableRes
     fun iconForSevereAlert(title: String, weatherCode: Int): Int {
-        val lower = title.lowercase()
+        val lower = title.lowercase(Locale.ROOT)
         return when {
             lower.contains("thunder") || lower.contains("lightning") || weatherCode in setOf(95, 96, 99) ->
                 R.drawable.ic_notif_weather_storm
@@ -96,15 +98,25 @@ object WeatherEvaluator {
         forecast: OpenMeteoForecastResponse,
         useFahrenheit: Boolean,
         localHour: Int,
-        dateKey: String
+        dateKey: String,
+        nowLocalDateTime: LocalDateTime = LocalDateTime.now()
     ): SmartWeatherDecision {
         val current = forecast.current ?: return SmartWeatherDecision.None
         val unit = if (useFahrenheit) "°F" else "°C"
         val curTemp = formatTemp(current.temperature2m, useFahrenheit)
         val feelsTemp = formatTemp(current.apparentTemperature, useFahrenheit)
 
-        // 1. Check 15-min precipitation forecast (next 4 slots = 60 minutes)
-        val precipSlots = forecast.minutely15?.precipitation?.take(8).orEmpty()
+        // 1. Check 15-min precipitation forecast aligned to current local time
+        val times = forecast.minutely15?.time.orEmpty()
+        val startIdx = if (times.isNotEmpty()) {
+            val cutoff = nowLocalDateTime.minusMinutes(14)
+            times.indexOfFirst { ts ->
+                runCatching { !LocalDateTime.parse(ts).isBefore(cutoff) }.getOrDefault(false)
+            }.takeIf { it >= 0 } ?: 0
+        } else {
+            0
+        }
+        val precipSlots = forecast.minutely15?.precipitation?.drop(startIdx)?.take(8).orEmpty()
         val wetThresholdMm = 0.2
         if (precipSlots.isNotEmpty()) {
             val currentlyRaining = current.precipitation >= wetThresholdMm || precipSlots.first() >= wetThresholdMm

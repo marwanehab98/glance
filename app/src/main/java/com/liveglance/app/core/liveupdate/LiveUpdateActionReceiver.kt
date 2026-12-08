@@ -7,60 +7,54 @@ import android.content.Intent
 import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.DismissedAlertEntity
 import com.liveglance.app.engine.device.FlashlightController
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.SupervisorJob
-import kotlinx.coroutines.launch
 
 class LiveUpdateActionReceiver : BroadcastReceiver() {
 
     override fun onReceive(context: Context, intent: Intent) {
-        val pendingResult = goAsync()
-        val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        val appContext = context.applicationContext
+        goAsyncWithTimeout(tag = "LiveUpdateActionReceiver") {
+            handleIntent(appContext, intent)
+        }
+    }
 
-        scope.launch {
-            try {
-                when (intent.action) {
-                    ACTION_DISMISS -> {
-                        val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
-                        val dedupKey = intent.getStringExtra(EXTRA_DEDUP_KEY)
-                        val cooldownMs = intent.getLongExtra(EXTRA_COOLDOWN_MS, 2 * 60 * 60 * 1000L)
-                        if (notificationId >= 0) {
-                            context.getSystemService(NotificationManager::class.java)
-                                .cancel(notificationId)
-                            val db = AppDatabase.getInstance(context)
-                            db.activityLogDao().markInactiveByNotificationId(notificationId)
-                            if (!dedupKey.isNullOrBlank() && cooldownMs > 0L) {
-                                val now = System.currentTimeMillis()
-                                db.dismissedAlertDao().upsert(
-                                    DismissedAlertEntity(
-                                        dedupKey = dedupKey,
-                                        dismissedAtMs = now,
-                                        expiresAtMs = now + cooldownMs
-                                    )
-                                )
-                            }
-                        }
-                    }
-
-                    ACTION_TORCH_OFF -> {
-                        FlashlightController.turnOff(context)
-                    }
-
-                    ACTION_TORCH_TOGGLE_STRENGTH -> {
-                        FlashlightController.toggleStrength(context)
-                    }
-
-                    ACTION_TORCH_DIM -> {
-                        FlashlightController.stepStrength(context, direction = -1)
-                    }
-
-                    ACTION_TORCH_BRIGHTEN -> {
-                        FlashlightController.stepStrength(context, direction = +1)
+    internal suspend fun handleIntent(context: Context, intent: Intent) {
+        when (intent.action) {
+            ACTION_DISMISS -> {
+                val notificationId = intent.getIntExtra(EXTRA_NOTIFICATION_ID, -1)
+                val dedupKey = intent.getStringExtra(EXTRA_DEDUP_KEY)
+                val cooldownMs = intent.getLongExtra(EXTRA_COOLDOWN_MS, 2 * 60 * 60 * 1000L)
+                if (notificationId >= 0) {
+                    context.getSystemService(NotificationManager::class.java)
+                        .cancel(notificationId)
+                    val db = AppDatabase.getInstance(context)
+                    db.activityLogDao().markInactiveByNotificationId(notificationId)
+                    if (!dedupKey.isNullOrBlank() && cooldownMs > 0L) {
+                        val now = System.currentTimeMillis()
+                        db.dismissedAlertDao().upsert(
+                            DismissedAlertEntity(
+                                dedupKey = dedupKey,
+                                dismissedAtMs = now,
+                                expiresAtMs = now + cooldownMs
+                            )
+                        )
                     }
                 }
-            } finally {
-                pendingResult.finish()
+            }
+
+            ACTION_TORCH_OFF -> {
+                FlashlightController.turnOff(context)
+            }
+
+            ACTION_TORCH_TOGGLE_STRENGTH -> {
+                FlashlightController.toggleStrength(context)
+            }
+
+            ACTION_TORCH_DIM -> {
+                FlashlightController.stepStrength(context, direction = -1)
+            }
+
+            ACTION_TORCH_BRIGHTEN -> {
+                FlashlightController.stepStrength(context, direction = +1)
             }
         }
     }

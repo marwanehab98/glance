@@ -9,10 +9,12 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.provider.Settings
 import android.security.advancedprotection.AdvancedProtectionManager
+import androidx.compose.runtime.Immutable
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
 import com.liveglance.app.engine.listener.LiveGlanceNotificationListener
 
+@Immutable
 data class SystemReadiness(
     val postNotificationsGranted: Boolean,
     val promotedLiveUpdatesAllowed: Boolean,
@@ -46,12 +48,19 @@ object SystemStatusHelper {
     }
 
     fun isNotificationListenerEnabled(context: Context): Boolean {
+        val component = ComponentName(context, LiveGlanceNotificationListener::class.java)
+        val nm = context.getSystemService(NotificationManager::class.java)
+        val platformGranted = runCatching {
+            nm?.isNotificationListenerAccessGranted(component)
+        }.getOrNull()
+        if (platformGranted != null) return platformGranted
+
         val enabled = Settings.Secure.getString(
             context.contentResolver,
             "enabled_notification_listeners"
         ) ?: return false
-        val target = ComponentName(context, LiveGlanceNotificationListener::class.java).flattenToString()
-        val shortTarget = ComponentName(context, LiveGlanceNotificationListener::class.java).flattenToShortString()
+        val target = component.flattenToString()
+        val shortTarget = component.flattenToShortString()
         return enabled.split(":").any { it.equals(target, true) || it.equals(shortTarget, true) }
     }
 

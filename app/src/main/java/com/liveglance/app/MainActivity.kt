@@ -4,6 +4,7 @@ import android.Manifest
 import android.os.Bundle
 import androidx.activity.BackEventCompat
 import androidx.activity.ComponentActivity
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -36,10 +37,11 @@ import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -58,14 +60,20 @@ import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import androidx.navigation.NavDestination.Companion.hasRoute
+import androidx.navigation.NavHostController
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
 import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
+import androidx.navigation.toRoute
 import com.liveglance.app.core.data.FeatureModule
+import com.liveglance.app.core.data.WatchedAppCategory
 import com.liveglance.app.core.liveupdate.SystemStatusHelper
 import com.liveglance.app.engine.ai.LlmBackendPreference
+import com.liveglance.app.ui.GlanceRoute
 import com.liveglance.app.ui.MainViewModel
 import com.liveglance.app.ui.components.EdgeToEdgeBottomScrim
 import com.liveglance.app.ui.components.EdgeToEdgeTopScrim
@@ -106,31 +114,8 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
     val navController = rememberNavController()
     val snackbarHostState = remember { SnackbarHostState() }
 
-    val settings by vm.settings.collectAsStateWithLifecycle()
-    val readiness by vm.readiness.collectAsStateWithLifecycle()
-    val activeLogs by vm.activeLogs.collectAsStateWithLifecycle()
-    val activityLogs by vm.activityLogs.collectAsStateWithLifecycle()
-    val sportsTeams by vm.sportsTeams.collectAsStateWithLifecycle()
-    val financeTickers by vm.financeTickers.collectAsStateWithLifecycle()
-    val watchedApps by vm.watchedApps.collectAsStateWithLifecycle()
-    val trackedFlights by vm.trackedFlights.collectAsStateWithLifecycle()
-    val installedApps by vm.installedApps.collectAsStateWithLifecycle()
-    val leagueTeams by vm.leagueTeams.collectAsStateWithLifecycle()
-    val teamSearchResults by vm.teamSearchResults.collectAsStateWithLifecycle()
-    val tickerResults by vm.tickerResults.collectAsStateWithLifecycle()
-    val isSearching by vm.isSearching.collectAsStateWithLifecycle()
-    val statusBanner by vm.statusBanner.collectAsStateWithLifecycle()
-    val installedLlmModels by vm.installedLlmModels.collectAsStateWithLifecycle()
-    val llmDownloadState by vm.llmDownloadState.collectAsStateWithLifecycle()
-    val llmEngineStatus by vm.llmEngineStatus.collectAsStateWithLifecycle()
-    val llmTestResult by vm.llmTestResult.collectAsStateWithLifecycle()
-    val isTestingLlm by vm.isTestingLlm.collectAsStateWithLifecycle()
-    val activeLlmModelName = remember(installedLlmModels, settings.selectedLlmModelId) {
-        installedLlmModels.firstOrNull { it.id == settings.selectedLlmModelId }?.displayName
-    }
-
-    var showQuickActionsSheet by remember { mutableStateOf(false) }
-    var showFlashlightSheet by remember { mutableStateOf(false) }
+    var showQuickActionsSheet by rememberSaveable { mutableStateOf(false) }
+    var showFlashlightSheet by rememberSaveable { mutableStateOf(false) }
 
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
@@ -156,15 +141,16 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
         onDispose { lifecycleOwner.lifecycle.removeObserver(observer) }
     }
 
-    LaunchedEffect(statusBanner) {
-        statusBanner?.let { msg ->
-            snackbarHostState.showSnackbar(msg)
-            vm.clearBanner()
+    LaunchedEffect(vm, lifecycleOwner) {
+        lifecycleOwner.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            vm.bannerEvents.collect { msg ->
+                snackbarHostState.showSnackbar(msg)
+            }
         }
     }
 
     val navBackStackEntry by navController.currentBackStackEntryAsState()
-    val isOnMainTabs = (navBackStackEntry?.destination?.route ?: "main") == "main"
+    val isOnMainTabs = navBackStackEntry?.destination?.hasRoute<GlanceRoute.Main>() ?: true
     var selectedTab by rememberSaveable { mutableStateOf(MainTab.HOME) }
     val homeListState = rememberLazyListState()
     val activityListState = rememberLazyListState()
@@ -177,7 +163,7 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
     ) {
         NavHost(
             navController = navController,
-            startDestination = "main",
+            startDestination = GlanceRoute.Main,
             enterTransition = {
                 slideIntoContainer(AnimatedContentTransitionScope.SlideDirection.Start, tween(280))
             },
@@ -221,7 +207,10 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                 )
             }
         ) {
-            composable("main") {
+            composable<GlanceRoute.Main> {
+                BackHandler(enabled = selectedTab != MainTab.HOME) {
+                    selectedTab = MainTab.HOME
+                }
                 Box(
                     modifier = Modifier
                         .fillMaxSize()
@@ -233,87 +222,114 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                         label = "mainTabCrossfade"
                     ) { tab ->
                         when (tab) {
-                            MainTab.HOME -> HomeScreen(
-                                settings = settings,
-                                readiness = readiness,
-                                activeLogs = activeLogs,
-                                sportsCount = sportsTeams.size,
-                                tickerCount = financeTickers.size,
-                                foodAppsCount = watchedApps.count { it.category == "FOOD" },
-                                packageAppsCount = watchedApps.count { it.category == "PACKAGE" },
-                                flightsCount = trackedFlights.size,
-                                onHeroPillClick = {
-                                    when {
-                                        !readiness.postNotificationsGranted ->
-                                            permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
-                                        !readiness.promotedLiveUpdatesAllowed ->
-                                            SystemStatusHelper.openPromotedNotificationSettings(context)
-                                        else -> selectedTab = MainTab.SETTINGS
-                                    }
-                                },
-                                onToggleModule = { module, enabled ->
-                                    if (enabled) {
-                                        when (module) {
-                                            FeatureModule.WEATHER, FeatureModule.AIR_QUALITY, FeatureModule.SEVERE_ALERTS ->
-                                                if (!readiness.coarseLocationGranted) permLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
-                                            FeatureModule.UPCOMING ->
-                                                if (!readiness.calendarGranted) permLauncher.launch(Manifest.permission.READ_CALENDAR)
-                                            FeatureModule.CONNECTED_DEVICES ->
-                                                if (!readiness.bluetoothConnectGranted) permLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
-                                            else -> Unit
+                            MainTab.HOME -> {
+                                val settings by vm.settings.collectAsStateWithLifecycle()
+                                val readiness by vm.readiness.collectAsStateWithLifecycle()
+                                val activeLogs by vm.activeLogs.collectAsStateWithLifecycle()
+                                val sportsTeams by vm.sportsTeams.collectAsStateWithLifecycle()
+                                val financeTickers by vm.financeTickers.collectAsStateWithLifecycle()
+                                val watchedApps by vm.watchedApps.collectAsStateWithLifecycle()
+                                val trackedFlights by vm.trackedFlights.collectAsStateWithLifecycle()
+                                val foodAppsCount = remember(watchedApps) {
+                                    watchedApps.count { it.category == WatchedAppCategory.FOOD.key }
+                                }
+                                val packageAppsCount = remember(watchedApps) {
+                                    watchedApps.count { it.category == WatchedAppCategory.PACKAGE.key }
+                                }
+                                HomeScreen(
+                                    settings = settings,
+                                    readiness = readiness,
+                                    activeLogs = activeLogs,
+                                    sportsCount = sportsTeams.size,
+                                    tickerCount = financeTickers.size,
+                                    foodAppsCount = foodAppsCount,
+                                    packageAppsCount = packageAppsCount,
+                                    flightsCount = trackedFlights.size,
+                                    onHeroPillClick = {
+                                        when {
+                                            !readiness.postNotificationsGranted ->
+                                                permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+                                            !readiness.promotedLiveUpdatesAllowed ->
+                                                SystemStatusHelper.openPromotedNotificationSettings(context)
+                                            else -> selectedTab = MainTab.SETTINGS
                                         }
-                                    }
-                                    vm.toggleModule(module, enabled)
-                                },
-                                onOpenModuleConfig = { module ->
-                                    when (module) {
-                                        FeatureModule.SPORTS -> navController.navigate("config_sports")
-                                        FeatureModule.FINANCE -> navController.navigate("config_finance")
-                                        FeatureModule.FOOD_ORDERS -> navController.navigate("config_apps_food")
-                                        FeatureModule.PACKAGE_DELIVERY -> navController.navigate("config_apps_package")
-                                        FeatureModule.TRAVEL -> navController.navigate("config_flights")
-                                        FeatureModule.FLASHLIGHT -> showFlashlightSheet = true
-                                        else -> selectedTab = MainTab.SETTINGS
-                                    }
-                                },
-                                onDismissActive = vm::dismissActiveNotification,
-                                listState = homeListState
-                            )
+                                    },
+                                    onToggleModule = { module, enabled ->
+                                        if (enabled) {
+                                            when (module) {
+                                                FeatureModule.WEATHER, FeatureModule.AIR_QUALITY, FeatureModule.SEVERE_ALERTS ->
+                                                    if (!readiness.coarseLocationGranted) permLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION)
+                                                FeatureModule.UPCOMING ->
+                                                    if (!readiness.calendarGranted) permLauncher.launch(Manifest.permission.READ_CALENDAR)
+                                                FeatureModule.CONNECTED_DEVICES ->
+                                                    if (!readiness.bluetoothConnectGranted) permLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT)
+                                                else -> Unit
+                                            }
+                                        }
+                                        vm.toggleModule(module, enabled)
+                                    },
+                                    onOpenModuleConfig = { module ->
+                                        when (module) {
+                                            FeatureModule.SPORTS -> navController.navigate(GlanceRoute.SportsConfig)
+                                            FeatureModule.FINANCE -> navController.navigate(GlanceRoute.FinanceConfig)
+                                            FeatureModule.FOOD_ORDERS -> navController.navigate(GlanceRoute.WatchedApps(WatchedAppCategory.FOOD))
+                                            FeatureModule.PACKAGE_DELIVERY -> navController.navigate(GlanceRoute.WatchedApps(WatchedAppCategory.PACKAGE))
+                                            FeatureModule.TRAVEL -> navController.navigate(GlanceRoute.FlightTracker)
+                                            FeatureModule.FLASHLIGHT -> showFlashlightSheet = true
+                                            else -> selectedTab = MainTab.SETTINGS
+                                        }
+                                    },
+                                    onDismissActive = vm::dismissActiveNotification,
+                                    listState = homeListState
+                                )
+                            }
 
-                            MainTab.ACTIVITY -> ActivityScreen(
-                                logs = activityLogs,
-                                readiness = readiness,
-                                onOpenTestParser = { navController.navigate("test_parser") },
-                                onSendQuickTest = { vm.sendTestLiveUpdate("METRIC") },
-                                onClearLogs = vm::clearActivityLogs,
-                                listState = activityListState
-                            )
+                            MainTab.ACTIVITY -> {
+                                val activityLogs by vm.activityLogs.collectAsStateWithLifecycle()
+                                val readiness by vm.readiness.collectAsStateWithLifecycle()
+                                ActivityScreen(
+                                    logs = activityLogs,
+                                    readiness = readiness,
+                                    onOpenTestParser = { navController.navigate(GlanceRoute.TestParser) },
+                                    onSendQuickTest = { vm.sendTestLiveUpdate("METRIC") },
+                                    onClearLogs = vm::clearActivityLogs,
+                                    listState = activityListState
+                                )
+                            }
 
-                            MainTab.SETTINGS -> SettingsScreen(
-                                settings = settings,
-                                readiness = readiness,
-                                activeLlmModelName = activeLlmModelName,
-                                llmDownloadState = llmDownloadState,
-                                onOpenLocalAiModel = { navController.navigate("config_local_ai") },
-                                onRequestPostNotifications = { permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
-                                onOpenPromotedSettings = { SystemStatusHelper.openPromotedNotificationSettings(context) },
-                                onOpenListenerSettings = { SystemStatusHelper.openNotificationListenerSettings(context) },
-                                onRequestCalendar = { permLauncher.launch(Manifest.permission.READ_CALENDAR) },
-                                onRequestLocation = { permLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
-                                onRequestBluetooth = { permLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
-                                onOpenExactAlarmSettings = { SystemStatusHelper.openExactAlarmSettings(context) },
-                                onToggleDismissOriginal = vm::setDismissOriginal,
-                                onToggleFahrenheit = vm::setUseFahrenheit,
-                                onSetAqiThreshold = vm::setAqiThreshold,
-                                onSetFinanceThreshold = vm::setFinanceThreshold,
-                                onSetCalendarLead = vm::setCalendarLeadMinutes,
-                                onSetLocalBedtime = vm::setLocalBedtime,
-                                onSetWeatherApiKey = vm::setWeatherApiKey,
-                                onSetFlightApiKey = vm::setFlightApiKey,
-                                onSendTest = vm::sendTestLiveUpdate,
-                                onOpenTestParser = { navController.navigate("test_parser") },
-                                listState = settingsListState
-                            )
+                            MainTab.SETTINGS -> {
+                                val settings by vm.settings.collectAsStateWithLifecycle()
+                                val readiness by vm.readiness.collectAsStateWithLifecycle()
+                                val installedLlmModels by vm.installedLlmModels.collectAsStateWithLifecycle()
+                                val llmDownloadState by vm.llmDownloadState.collectAsStateWithLifecycle()
+                                val activeLlmModelName = remember(installedLlmModels, settings.selectedLlmModelId) {
+                                    installedLlmModels.firstOrNull { it.id == settings.selectedLlmModelId }?.displayName
+                                }
+                                SettingsScreen(
+                                    settings = settings,
+                                    readiness = readiness,
+                                    activeLlmModelName = activeLlmModelName,
+                                    llmDownloadState = llmDownloadState,
+                                    onOpenLocalAiModel = { navController.navigate(GlanceRoute.LocalAiModel) },
+                                    onRequestPostNotifications = { permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
+                                    onOpenPromotedSettings = { SystemStatusHelper.openPromotedNotificationSettings(context) },
+                                    onOpenListenerSettings = { SystemStatusHelper.openNotificationListenerSettings(context) },
+                                    onRequestCalendar = { permLauncher.launch(Manifest.permission.READ_CALENDAR) },
+                                    onRequestLocation = { permLauncher.launch(Manifest.permission.ACCESS_COARSE_LOCATION) },
+                                    onRequestBluetooth = { permLauncher.launch(Manifest.permission.BLUETOOTH_CONNECT) },
+                                    onOpenExactAlarmSettings = { SystemStatusHelper.openExactAlarmSettings(context) },
+                                    onToggleDismissOriginal = vm::setDismissOriginal,
+                                    onToggleFahrenheit = vm::setUseFahrenheit,
+                                    onSetAqiThreshold = vm::setAqiThreshold,
+                                    onSetFinanceThreshold = vm::setFinanceThreshold,
+                                    onSetCalendarLead = vm::setCalendarLeadMinutes,
+                                    onSetLocalBedtime = vm::setLocalBedtime,
+                                    onSetWeatherApiKey = vm::setWeatherApiKey,
+                                    onSendTest = vm::sendTestLiveUpdate,
+                                    onOpenTestParser = { navController.navigate(GlanceRoute.TestParser) },
+                                    listState = settingsListState
+                                )
+                            }
                         }
                     }
 
@@ -334,94 +350,95 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                 }
             }
 
-            composable("config_sports") {
+            composable<GlanceRoute.SportsConfig> {
+                val sportsTeams by vm.sportsTeams.collectAsStateWithLifecycle()
+                val teamSearchResults by vm.teamSearchResults.collectAsStateWithLifecycle()
+                val leagueTeams by vm.leagueTeams.collectAsStateWithLifecycle()
+                val isSearchingSports by vm.isSearchingSports.collectAsStateWithLifecycle()
+                val isLoadingLeague by vm.isLoadingLeague.collectAsStateWithLifecycle()
+                val sportsSearchError by vm.sportsSearchError.collectAsStateWithLifecycle()
+                val leagueLoadError by vm.leagueLoadError.collectAsStateWithLifecycle()
                 SportsConfigScreen(
                     followedTeams = sportsTeams,
                     teamSearchResults = teamSearchResults,
                     leagueTeams = leagueTeams,
-                    isSearching = isSearching,
+                    isSearching = isSearchingSports,
+                    isLoadingLeague = isLoadingLeague,
+                    searchError = sportsSearchError,
+                    leagueError = leagueLoadError,
                     onSearchTeams = vm::searchSportsTeams,
                     onClearSearch = vm::clearSportsSearch,
                     onAddSearchTeam = vm::addSportsTeamFromSearch,
                     onSelectLeague = vm::loadTeamsForLeague,
                     onAddTeam = vm::addSportsTeam,
                     onRemoveTeam = vm::removeSportsTeam,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.safePopBackStack() }
                 )
             }
 
-            composable("config_finance") {
+            composable<GlanceRoute.FinanceConfig> {
+                val financeTickers by vm.financeTickers.collectAsStateWithLifecycle()
+                val tickerResults by vm.tickerResults.collectAsStateWithLifecycle()
+                val isSearchingTickers by vm.isSearchingTickers.collectAsStateWithLifecycle()
+                val tickerSearchError by vm.tickerSearchError.collectAsStateWithLifecycle()
                 FinanceConfigScreen(
                     tickers = financeTickers,
                     searchResults = tickerResults,
-                    isSearching = isSearching,
+                    isSearching = isSearchingTickers,
+                    searchError = tickerSearchError,
                     onSearch = vm::searchTickers,
                     onClearSearch = vm::clearTickerSearch,
                     onAddTicker = vm::addTicker,
                     onRemoveTicker = vm::removeTicker,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.safePopBackStack() }
                 )
             }
 
-            composable("config_apps_food") {
+            composable<GlanceRoute.WatchedApps> { backStackEntry ->
+                val route = backStackEntry.toRoute<GlanceRoute.WatchedApps>()
+                val settings by vm.settings.collectAsStateWithLifecycle()
+                val installedApps by vm.installedApps.collectAsStateWithLifecycle()
+                val watchedApps by vm.watchedApps.collectAsStateWithLifecycle()
+                val installedLlmModels by vm.installedLlmModels.collectAsStateWithLifecycle()
+                val activeLlmModelName = remember(installedLlmModels, settings.selectedLlmModelId) {
+                    installedLlmModels.firstOrNull { it.id == settings.selectedLlmModelId }?.displayName
+                }
+                val (screenTitle, module) = when (route.category) {
+                    WatchedAppCategory.FOOD -> "Food & delivery apps" to FeatureModule.FOOD_ORDERS
+                    WatchedAppCategory.PACKAGE -> "Package & courier apps" to FeatureModule.PACKAGE_DELIVERY
+                    WatchedAppCategory.AIRLINE -> "Airline apps" to FeatureModule.TRAVEL
+                }
                 WatchedAppsScreen(
-                    category = "FOOD",
-                    title = "Food & delivery apps",
+                    category = route.category.key,
+                    title = screenTitle,
                     installedApps = installedApps,
                     watchedApps = watchedApps,
                     activeLlmModelName = activeLlmModelName,
-                    onOpenLocalAiModel = { navController.navigate("config_local_ai") },
-                    dismissOriginal = settings.shouldDismissOriginal(FeatureModule.FOOD_ORDERS),
-                    onToggleDismissOriginal = { vm.setDismissOriginal(FeatureModule.FOOD_ORDERS, it) },
+                    onOpenLocalAiModel = { navController.navigate(GlanceRoute.LocalAiModel) },
+                    dismissOriginal = settings.shouldDismissOriginal(module),
+                    onToggleDismissOriginal = { vm.setDismissOriginal(module, it) },
                     onLoadInstalled = vm::loadInstalledApps,
                     onToggleApp = vm::toggleWatchedApp,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.safePopBackStack() }
                 )
             }
 
-            composable("config_apps_package") {
-                WatchedAppsScreen(
-                    category = "PACKAGE",
-                    title = "Package & courier apps",
-                    installedApps = installedApps,
-                    watchedApps = watchedApps,
-                    activeLlmModelName = activeLlmModelName,
-                    onOpenLocalAiModel = { navController.navigate("config_local_ai") },
-                    dismissOriginal = settings.shouldDismissOriginal(FeatureModule.PACKAGE_DELIVERY),
-                    onToggleDismissOriginal = { vm.setDismissOriginal(FeatureModule.PACKAGE_DELIVERY, it) },
-                    onLoadInstalled = vm::loadInstalledApps,
-                    onToggleApp = vm::toggleWatchedApp,
-                    onBack = { navController.popBackStack() }
-                )
-            }
-
-            composable("config_apps_airline") {
-                WatchedAppsScreen(
-                    category = "AIRLINE",
-                    title = "Airline apps",
-                    installedApps = installedApps,
-                    watchedApps = watchedApps,
-                    activeLlmModelName = activeLlmModelName,
-                    onOpenLocalAiModel = { navController.navigate("config_local_ai") },
-                    dismissOriginal = settings.shouldDismissOriginal(FeatureModule.TRAVEL),
-                    onToggleDismissOriginal = { vm.setDismissOriginal(FeatureModule.TRAVEL, it) },
-                    onLoadInstalled = vm::loadInstalledApps,
-                    onToggleApp = vm::toggleWatchedApp,
-                    onBack = { navController.popBackStack() }
-                )
-            }
-
-            composable("config_flights") {
+            composable<GlanceRoute.FlightTracker> {
+                val trackedFlights by vm.trackedFlights.collectAsStateWithLifecycle()
                 FlightTrackerScreen(
                     flights = trackedFlights,
                     onAddFlight = vm::addManualFlight,
                     onRemoveFlight = vm::removeFlight,
-                    onOpenAirlineApps = { navController.navigate("config_apps_airline") },
-                    onBack = { navController.popBackStack() }
+                    onOpenAirlineApps = { navController.navigate(GlanceRoute.WatchedApps(WatchedAppCategory.AIRLINE)) },
+                    onBack = { navController.safePopBackStack() }
                 )
             }
 
-            composable("config_local_ai") {
+            composable<GlanceRoute.LocalAiModel> {
+                val settings by vm.settings.collectAsStateWithLifecycle()
+                val installedLlmModels by vm.installedLlmModels.collectAsStateWithLifecycle()
+                val llmDownloadState by vm.llmDownloadState.collectAsStateWithLifecycle()
+                val llmEngineStatus by vm.llmEngineStatus.collectAsStateWithLifecycle()
                 LocalAiModelScreen(
                     selectedModelId = settings.selectedLlmModelId,
                     backendPreference = LlmBackendPreference.fromKey(settings.llmBackendPreference),
@@ -431,27 +448,36 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                     onRefreshInstalled = vm::refreshLlmModels,
                     onDownloadPreset = vm::downloadLlmModel,
                     onCancelDownload = vm::cancelLlmDownload,
+                    onDismissDownloadError = vm::clearLlmDownloadError,
                     onImportLocalFile = { modelFilePicker.launch(arrayOf("*/*")) },
                     onSelectModel = vm::selectLlmModel,
                     onDeleteModel = vm::deleteLlmModel,
                     onSelectBackend = vm::setLlmBackendPreference,
                     onWarmUp = vm::warmUpLlm,
                     onUnload = vm::unloadLlm,
-                    onOpenSandbox = { navController.navigate("test_parser") },
-                    onBack = { navController.popBackStack() }
+                    onOpenSandbox = { navController.navigate(GlanceRoute.TestParser) },
+                    onBack = { navController.safePopBackStack() }
                 )
             }
 
-            composable("test_parser") {
+            composable<GlanceRoute.TestParser> {
+                val settings by vm.settings.collectAsStateWithLifecycle()
+                val installedLlmModels by vm.installedLlmModels.collectAsStateWithLifecycle()
+                val llmEngineStatus by vm.llmEngineStatus.collectAsStateWithLifecycle()
+                val llmTestResult by vm.llmTestResult.collectAsStateWithLifecycle()
+                val isTestingLlm by vm.isTestingLlm.collectAsStateWithLifecycle()
+                val activeLlmModelName = remember(installedLlmModels, settings.selectedLlmModelId) {
+                    installedLlmModels.firstOrNull { it.id == settings.selectedLlmModelId }?.displayName
+                }
                 TestParserScreen(
                     activeLlmModelName = activeLlmModelName,
                     llmEngineStatus = llmEngineStatus,
                     llmTestResult = llmTestResult,
                     isTestingLlm = isTestingLlm,
                     onRunLlmTest = vm::runLlmTestClassification,
-                    onOpenLocalAiModel = { navController.navigate("config_local_ai") },
+                    onOpenLocalAiModel = { navController.navigate(GlanceRoute.LocalAiModel) },
                     onSendTest = vm::sendTestLiveUpdate,
-                    onBack = { navController.popBackStack() }
+                    onBack = { navController.safePopBackStack() }
                 )
             }
         }
@@ -468,7 +494,10 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
     if (showQuickActionsSheet) {
         ModalBottomSheet(
             onDismissRequest = { showQuickActionsSheet = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+            sheetState = rememberBottomSheetState(
+                SheetValue.Hidden,
+                setOf(SheetValue.Hidden, SheetValue.Expanded)
+            ),
             containerColor = glancePageBackground()
         ) {
             Column(
@@ -511,17 +540,28 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                     useTertiaryBadge = true,
                     onClick = {
                         showQuickActionsSheet = false
-                        navController.navigate("config_flights")
+                        navController.navigate(GlanceRoute.FlightTracker)
                     }
                 )
                 ExpressiveGroupedRow(
                     position = GroupPosition.MIDDLE,
-                    title = "Add sports team or stock",
-                    subtitle = "Configure #4 Sports or #5 Finance watchlists",
+                    title = "Add sports team",
+                    subtitle = "Follow teams across all competitions",
                     icon = Icons.Rounded.SportsSoccer,
                     onClick = {
                         showQuickActionsSheet = false
-                        navController.navigate("config_sports")
+                        navController.navigate(GlanceRoute.SportsConfig)
+                    }
+                )
+                ExpressiveGroupedRow(
+                    position = GroupPosition.MIDDLE,
+                    title = "Add finance ticker",
+                    subtitle = "Watch stocks, ETFs, crypto & gold",
+                    icon = Icons.AutoMirrored.Rounded.TrendingUp,
+                    useTertiaryBadge = true,
+                    onClick = {
+                        showQuickActionsSheet = false
+                        navController.navigate(GlanceRoute.FinanceConfig)
                     }
                 )
                 ExpressiveGroupedRow(
@@ -544,5 +584,11 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
         FlashlightBrightnessModalSheet(
             onDismiss = { showFlashlightSheet = false }
         )
+    }
+}
+
+private fun NavHostController.safePopBackStack() {
+    if (currentBackStackEntry?.lifecycle?.currentState == Lifecycle.State.RESUMED) {
+        popBackStack()
     }
 }

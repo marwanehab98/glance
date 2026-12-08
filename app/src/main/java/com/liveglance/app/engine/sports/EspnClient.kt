@@ -1,5 +1,8 @@
 package com.liveglance.app.engine.sports
 
+import android.util.Log
+import androidx.compose.runtime.Immutable
+import com.liveglance.app.core.network.ApiResult
 import com.liveglance.app.core.network.HttpClient
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.JsonElement
@@ -11,6 +14,7 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.net.URLEncoder
 import java.time.Instant
+import java.util.Locale
 
 @Serializable
 data class EspnScoreboardResponse(
@@ -74,6 +78,7 @@ data class EspnLogo(
     val href: String = ""
 )
 
+@Immutable
 @Serializable
 data class EspnTeam(
     val id: String = "",
@@ -141,6 +146,7 @@ data class EspnSearchItem(
         get() = logo.orEmpty().ifBlank { logos.firstOrNull { it.href.isNotBlank() }?.href.orEmpty() }
 }
 
+@Immutable
 data class TeamSearchResult(
     val espnTeamId: String,
     val displayName: String,
@@ -151,6 +157,7 @@ data class TeamSearchResult(
     val logoUrl: String = ""
 )
 
+@Immutable
 data class LeagueOption(
     val sport: String,
     val league: String,
@@ -209,57 +216,93 @@ object EspnClient {
         query: String,
         client: OkHttpClient = HttpClient.okHttp,
         searchBaseUrl: String = DEFAULT_SEARCH_BASE_URL
-    ): List<TeamSearchResult> = runCatching {
+    ): List<TeamSearchResult> = when (val res = searchTeamsGlobalResult(query, client, searchBaseUrl)) {
+        is ApiResult.Success -> res.data
+        else -> emptyList()
+    }
+
+    fun searchTeamsGlobalResult(
+        query: String,
+        client: OkHttpClient = HttpClient.okHttp,
+        searchBaseUrl: String = DEFAULT_SEARCH_BASE_URL
+    ): ApiResult<List<TeamSearchResult>> = try {
         val clean = query.trim()
-        if (clean.length < 2) return emptyList()
-        val encoded = URLEncoder.encode(clean, "UTF-8")
-        val url = "$searchBaseUrl/apis/common/v3/search?query=$encoded&type=team&limit=20"
-        client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
-            val body = resp.body.string()
-            HttpClient.json.decodeFromString<EspnGlobalSearchResponse>(body).items
-                .filter { it.id.isNotBlank() && it.displayName.isNotBlank() && it.sport.isNotBlank() }
-                .mapNotNull { item ->
-                    val rawLeague = item.league.orEmpty()
-                    if (!item.sport.equals("soccer", ignoreCase = true) && rawLeague.isBlank()) {
-                        return@mapNotNull null
-                    }
-                    val storedLeague = normalizedLeagueForStorage(item.sport, rawLeague)
-                    val label = if (storedLeague == ALL_COMPETITIONS_LEAGUE) {
-                        val primaryHint = rawLeague.uppercase().takeIf { it.isNotBlank() }
-                        if (primaryHint != null) "Soccer · All competitions ($primaryHint)" else "Soccer · All competitions"
-                    } else {
-                        "${item.sport.replaceFirstChar { it.uppercase() }} · ${rawLeague.uppercase()}"
-                    }
-                    TeamSearchResult(
-                        espnTeamId = item.id,
-                        displayName = item.displayName,
-                        abbreviation = item.abbreviation.ifBlank { item.displayName.take(3).uppercase() },
-                        sport = item.sport.lowercase(),
-                        league = storedLeague,
-                        leagueLabel = label,
-                        logoUrl = item.resolvedLogoUrl
-                    )
+        if (clean.length < 2) {
+            ApiResult.Success(emptyList())
+        } else {
+            val encoded = URLEncoder.encode(clean, "UTF-8")
+            val url = "$searchBaseUrl/apis/common/v3/search?query=$encoded&type=team&limit=20"
+            client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
+                if (!resp.isSuccessful) {
+                    ApiResult.HttpError(resp.code, "ESPN search failed (HTTP ${resp.code})")
+                } else {
+                    val body = resp.body.string()
+                    val items = HttpClient.json.decodeFromString<EspnGlobalSearchResponse>(body).items
+                        .filter { it.id.isNotBlank() && it.displayName.isNotBlank() && it.sport.isNotBlank() }
+                        .mapNotNull { item ->
+                            val rawLeague = item.league.orEmpty()
+                            if (!item.sport.equals("soccer", ignoreCase = true) && rawLeague.isBlank()) {
+                                return@mapNotNull null
+                            }
+                            val storedLeague = normalizedLeagueForStorage(item.sport, rawLeague)
+                            val label = if (storedLeague == ALL_COMPETITIONS_LEAGUE) {
+                                val primaryHint = rawLeague.uppercase(Locale.ROOT).takeIf { it.isNotBlank() }
+                                if (primaryHint != null) "Soccer · All competitions ($primaryHint)" else "Soccer · All competitions"
+                            } else {
+                                "${item.sport.replaceFirstChar { it.titlecase(Locale.ROOT) }} · ${rawLeague.uppercase(Locale.ROOT)}"
+                            }
+                            TeamSearchResult(
+                                espnTeamId = item.id,
+                                displayName = item.displayName,
+                                abbreviation = item.abbreviation.ifBlank { item.displayName.take(3).uppercase(Locale.ROOT) },
+                                sport = item.sport.lowercase(Locale.ROOT),
+                                league = storedLeague,
+                                leagueLabel = label,
+                                logoUrl = item.resolvedLogoUrl
+                            )
+                        }
+                        .distinctBy { "${it.sport}:${it.espnTeamId}" }
+                    ApiResult.Success(items)
                 }
-                .distinctBy { "${it.sport}:${it.espnTeamId}" }
+            }
         }
-    }.getOrDefault(emptyList())
+    } catch (e: Exception) {
+        Log.w("EspnClient", "searchTeamsGlobal failed: ${e.message}")
+        ApiResult.NetworkError(e.message ?: "Network error searching teams")
+    }
 
     fun fetchTeamsForLeague(
         sport: String,
         league: String,
         client: OkHttpClient = HttpClient.okHttp,
         baseUrl: String = DEFAULT_BASE_URL
-    ): List<EspnTeam> = runCatching {
+    ): List<EspnTeam> = when (val res = fetchTeamsForLeagueResult(sport, league, client, baseUrl)) {
+        is ApiResult.Success -> res.data
+        else -> emptyList()
+    }
+
+    fun fetchTeamsForLeagueResult(
+        sport: String,
+        league: String,
+        client: OkHttpClient = HttpClient.okHttp,
+        baseUrl: String = DEFAULT_BASE_URL
+    ): ApiResult<List<EspnTeam>> = try {
         val url = "$baseUrl/apis/site/v2/sports/$sport/$league/teams?limit=100"
         client.newCall(Request.Builder().url(url).build()).execute().use { resp ->
-            if (!resp.isSuccessful) return emptyList()
-            val body = resp.body.string()
-            HttpClient.json.decodeFromString<EspnTeamsResponse>(body)
-                .sports.flatMap { it.leagues }.flatMap { it.teams }.map { it.team }
-                .filter { it.id.isNotBlank() && it.displayName.isNotBlank() }
+            if (!resp.isSuccessful) {
+                ApiResult.HttpError(resp.code, "Could not load league (HTTP ${resp.code})")
+            } else {
+                val body = resp.body.string()
+                val teams = HttpClient.json.decodeFromString<EspnTeamsResponse>(body)
+                    .sports.flatMap { it.leagues }.flatMap { it.teams }.map { it.team }
+                    .filter { it.id.isNotBlank() && it.displayName.isNotBlank() }
+                ApiResult.Success(teams)
+            }
         }
-    }.getOrDefault(emptyList())
+    } catch (e: Exception) {
+        Log.w("EspnClient", "fetchTeamsForLeague failed: ${e.message}")
+        ApiResult.NetworkError(e.message ?: "Network error loading league")
+    }
 
     fun fetchScoreboard(
         sport: String,
@@ -311,8 +354,8 @@ object EspnClient {
 
         return MatchSnapshot(
             eventId = event.id,
-            homeAbbr = home.team.abbreviation.ifBlank { home.team.displayName.take(3).uppercase() },
-            awayAbbr = away.team.abbreviation.ifBlank { away.team.displayName.take(3).uppercase() },
+            homeAbbr = home.team.abbreviation.ifBlank { home.team.displayName.take(3).uppercase(Locale.ROOT) },
+            awayAbbr = away.team.abbreviation.ifBlank { away.team.displayName.take(3).uppercase(Locale.ROOT) },
             homeName = home.team.shortDisplayName.ifBlank { home.team.displayName },
             awayName = away.team.shortDisplayName.ifBlank { away.team.displayName },
             homeScore = home.resolvedScore.ifBlank { "0" },

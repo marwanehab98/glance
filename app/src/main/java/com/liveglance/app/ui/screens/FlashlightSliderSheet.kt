@@ -28,11 +28,13 @@ import androidx.compose.material3.ExperimentalMaterial3ExpressiveApi
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.SheetValue
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.rememberModalBottomSheetState
+import androidx.compose.material3.rememberBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
@@ -45,14 +47,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.liveglance.app.engine.device.FlashlightController
+import androidx.lifecycle.viewmodel.compose.viewModel
 import com.liveglance.app.engine.device.TorchState
+import com.liveglance.app.ui.FlashlightViewModel
 import com.liveglance.app.ui.theme.glanceCardBackground
 import com.liveglance.app.ui.theme.glancePageBackground
 import kotlin.math.roundToInt
@@ -60,33 +62,27 @@ import kotlin.math.roundToInt
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun FlashlightBrightnessModalSheet(
-    onDismiss: () -> Unit
+    onDismiss: () -> Unit,
+    vm: FlashlightViewModel = viewModel()
 ) {
-    val context = LocalContext.current
-    val torchState by FlashlightController.torchState.collectAsStateWithLifecycle()
+    val torchState by vm.torchState.collectAsStateWithLifecycle()
 
-    LaunchedEffect(Unit) {
-        FlashlightController.register(context)
-        FlashlightController.refreshState(context)
+    LaunchedEffect(vm) {
+        vm.onSheetOpened()
     }
 
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
+        sheetState = rememberBottomSheetState(
+            SheetValue.Hidden,
+            setOf(SheetValue.Hidden, SheetValue.Expanded)
+        ),
         containerColor = glancePageBackground()
     ) {
         FlashlightBrightnessSheetContent(
             torchState = torchState,
-            onTogglePower = {
-                if (torchState.isOn) {
-                    FlashlightController.turnOff(context)
-                } else {
-                    FlashlightController.turnOn(context, torchState.currentLevel)
-                }
-            },
-            onSetLevel = { level, immediate ->
-                FlashlightController.setStrengthLevel(context, level, publishImmediately = immediate)
-            }
+            onTogglePower = vm::togglePower,
+            onSetLevel = vm::setLevel
         )
     }
 }
@@ -104,8 +100,12 @@ fun FlashlightBrightnessSheetContent(
     val maxLevel = torchState.maxLevel.coerceAtLeast(1)
 
     var isDragging by remember { mutableStateOf(false) }
-    var sliderValue by remember(maxLevel) {
-        mutableFloatStateOf(torchState.currentLevel.coerceIn(1, maxLevel).toFloat())
+    val sliderState = remember(maxLevel) {
+        SliderState(
+            torchState.currentLevel.coerceIn(1, maxLevel).toFloat(),
+            0,
+            1f..maxLevel.toFloat()
+        )
     }
     var lastAppliedLevel by remember(maxLevel) {
         mutableIntStateOf(torchState.currentLevel.coerceIn(1, maxLevel))
@@ -114,12 +114,12 @@ fun FlashlightBrightnessSheetContent(
     LaunchedEffect(torchState.currentLevel, isDragging) {
         if (!isDragging) {
             val clamped = torchState.currentLevel.coerceIn(1, maxLevel)
-            sliderValue = clamped.toFloat()
+            sliderState.value = clamped.toFloat()
             lastAppliedLevel = clamped
         }
     }
 
-    val activeLevel = sliderValue.roundToInt().coerceIn(1, maxLevel)
+    val activeLevel = sliderState.value.roundToInt().coerceIn(1, maxLevel)
     val displayPercent = if (torchState.isOn || isDragging) {
         TorchState.levelToPercent(activeLevel, maxLevel)
     } else {
@@ -231,10 +231,10 @@ fun FlashlightBrightnessSheetContent(
                             modifier = Modifier.size(20.dp)
                         )
                         Slider(
-                            value = sliderValue,
+                            state = sliderState,
                             onValueChange = { raw ->
                                 isDragging = true
-                                sliderValue = raw
+                                sliderState.value = raw
                                 val nextLevel = raw.roundToInt().coerceIn(1, maxLevel)
                                 if (nextLevel != lastAppliedLevel || !torchState.isOn) {
                                     lastAppliedLevel = nextLevel
@@ -243,12 +243,11 @@ fun FlashlightBrightnessSheetContent(
                                 }
                             },
                             onValueChangeFinished = {
-                                val finalLevel = sliderValue.roundToInt().coerceIn(1, maxLevel)
+                                val finalLevel = sliderState.value.roundToInt().coerceIn(1, maxLevel)
                                 isDragging = false
                                 lastAppliedLevel = finalLevel
                                 onSetLevel(finalLevel, true)
                             },
-                            valueRange = 1f..maxLevel.toFloat(),
                             colors = SliderDefaults.colors(
                                 thumbColor = MaterialTheme.colorScheme.primary,
                                 activeTrackColor = MaterialTheme.colorScheme.primary,
@@ -296,7 +295,7 @@ fun FlashlightBrightnessSheetContent(
                                     .weight(1f)
                                     .clip(CircleShape)
                                     .clickable(role = Role.Button) {
-                                        sliderValue = level.toFloat()
+                                        sliderState.value = level.toFloat()
                                         lastAppliedLevel = level
                                         haptics.performHapticFeedback(HapticFeedbackType.TextHandleMove)
                                         onSetLevel(level, true)

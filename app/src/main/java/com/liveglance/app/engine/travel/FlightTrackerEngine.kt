@@ -1,6 +1,7 @@
 package com.liveglance.app.engine.travel
 
 import android.content.Context
+import android.text.format.DateFormat
 import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.PreferencesStore
@@ -13,9 +14,7 @@ import com.liveglance.app.core.liveupdate.ProgressPointSpec
 import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
 import com.liveglance.app.engine.calendar.CalendarEngine
 import com.liveglance.app.engine.calendar.ScheduleAlarmReceiver
-import java.text.SimpleDateFormat
 import java.util.Date
-import java.util.Locale
 
 object FlightTrackerEngine {
 
@@ -49,8 +48,10 @@ object FlightTrackerEngine {
                         title = "${activeFlight.flightNumber} · ${activeFlight.origin} → ${activeFlight.destination}",
                         shortChipText = if (remMin >= 60) "${remMin / 60}h${remMin % 60}m".take(7) else "${remMin}m",
                         whenEpochMs = activeFlight.arrivalEpochMs,
+                        usesChronometer = true,
+                        chronometerCountDown = true,
                         template = LiveUpdateTemplate.Progress(
-                            body = "In flight · $remText remaining · Arrives ${formatTime(activeFlight.arrivalEpochMs)}",
+                            body = "In flight · $remText remaining · Arrives ${formatTime(context, activeFlight.arrivalEpochMs)}",
                             progress = pct,
                             segments = listOf(
                                 ProgressSegmentSpec(50, 0xFF1A73E8.toInt()),
@@ -72,11 +73,13 @@ object FlightTrackerEngine {
                 val minsToDep = ((boardingFlight.departureEpochMs - nowMs) / 60_000L).coerceAtLeast(1)
                 val chip = if (minsToDep >= 60) "${minsToDep / 60}h${minsToDep % 60}m".take(7) else "${minsToDep}m"
                 val metrics = buildList {
-                    add(LiveMetricItem("Departs", LiveMetricValue.TextVal(formatTime(boardingFlight.departureEpochMs))))
+                    add(LiveMetricItem("Departs", LiveMetricValue.CountdownVal(boardingFlight.departureEpochMs)))
                     if (boardingFlight.gate.isNotBlank()) {
                         add(LiveMetricItem("Gate", LiveMetricValue.TextVal(boardingFlight.gate)))
                     } else if (boardingFlight.terminal.isNotBlank()) {
                         add(LiveMetricItem("Term", LiveMetricValue.TextVal(boardingFlight.terminal)))
+                    } else {
+                        add(LiveMetricItem("Time", LiveMetricValue.TextVal(formatTime(context, boardingFlight.departureEpochMs))))
                     }
                     add(LiveMetricItem("Status", LiveMetricValue.TextVal(boardingFlight.status.take(9))))
                 }.take(3)
@@ -88,24 +91,27 @@ object FlightTrackerEngine {
                         title = "${boardingFlight.flightNumber} · ${boardingFlight.origin} → ${boardingFlight.destination}",
                         shortChipText = chip,
                         whenEpochMs = boardingFlight.departureEpochMs,
+                        usesChronometer = true,
+                        chronometerCountDown = true,
                         template = LiveUpdateTemplate.Metric(metrics = metrics, criticalIndex = 0)
                     )
                 )
                 CalendarEngine.scheduleExactAlarm(
                     context,
-                    9016,
+                    CalendarEngine.REQ_FLIGHT,
                     ScheduleAlarmReceiver.ACTION_SYNC_FLIGHT,
-                    boardingFlight.departureEpochMs + 5_000L
+                    (nowMs + 10 * 60_000L).coerceAtMost(boardingFlight.departureEpochMs + 5_000L)
                 )
             }
 
             else -> {
-                publisher.cancelModule(FeatureModule.TRAVEL)
+                // Cancel only local flight slot so mirrored airline alerts stay intact
+                publisher.cancel(FeatureModule.TRAVEL.baseNotificationId)
                 val nextFlight = flights.firstOrNull { it.departureEpochMs > nowMs }
                 if (nextFlight != null) {
                     CalendarEngine.scheduleExactAlarm(
                         context,
-                        9016,
+                        CalendarEngine.REQ_FLIGHT,
                         ScheduleAlarmReceiver.ACTION_SYNC_FLIGHT,
                         nextFlight.departureEpochMs - PRE_BOARDING_WINDOW_MS
                     )
@@ -114,6 +120,6 @@ object FlightTrackerEngine {
         }
     }
 
-    private fun formatTime(epochMs: Long): String =
-        SimpleDateFormat("HH:mm", Locale.getDefault()).format(Date(epochMs))
+    private fun formatTime(context: Context, epochMs: Long): String =
+        DateFormat.getTimeFormat(context).format(Date(epochMs))
 }

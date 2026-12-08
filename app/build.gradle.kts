@@ -1,3 +1,5 @@
+import java.util.Properties
+
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.compose)
@@ -30,11 +32,26 @@ android {
     signingConfigs {
         create("release") {
             val keystoreFile = rootProject.file("keystore/liveglance-release.jks")
-            if (keystoreFile.exists()) {
+            val localProps = Properties().apply {
+                val f = rootProject.file("local.properties")
+                if (f.exists()) f.inputStream().use { load(it) }
+            }
+            val resolvedStorePassword = System.getenv("LIVEGLANCE_STORE_PASSWORD")
+                ?: localProps.getProperty("LIVEGLANCE_STORE_PASSWORD")
+            val resolvedKeyAlias = System.getenv("LIVEGLANCE_KEY_ALIAS")
+                ?: localProps.getProperty("LIVEGLANCE_KEY_ALIAS")
+            val resolvedKeyPassword = System.getenv("LIVEGLANCE_KEY_PASSWORD")
+                ?: localProps.getProperty("LIVEGLANCE_KEY_PASSWORD")
+
+            if (keystoreFile.exists() &&
+                !resolvedStorePassword.isNullOrBlank() &&
+                !resolvedKeyAlias.isNullOrBlank() &&
+                !resolvedKeyPassword.isNullOrBlank()
+            ) {
                 storeFile = keystoreFile
-                storePassword = System.getenv("LIVEGLANCE_STORE_PASSWORD") ?: "liveglance-local-release"
-                keyAlias = System.getenv("LIVEGLANCE_KEY_ALIAS") ?: "liveglance"
-                keyPassword = System.getenv("LIVEGLANCE_KEY_PASSWORD") ?: "liveglance-local-release"
+                storePassword = resolvedStorePassword
+                keyAlias = resolvedKeyAlias
+                keyPassword = resolvedKeyPassword
             }
         }
     }
@@ -86,10 +103,20 @@ android {
 
     lint {
         abortOnError = true
-        warningsAsErrors = false
+        warningsAsErrors = true
         checkReleaseBuilds = true
-        disable += setOf("GradleDependency", "NewerVersionAvailable")
+        disable += setOf(
+            "GradleDependency",
+            "NewerVersionAvailable",
+            "AndroidGradlePluginVersion",
+            "ChromeOsAbiSupport"
+        )
     }
+}
+
+composeCompiler {
+    reportsDestination = layout.buildDirectory.dir("compose_compiler")
+    metricsDestination = layout.buildDirectory.dir("compose_compiler")
 }
 
 ksp {
