@@ -32,8 +32,10 @@ class LlmModelDownloadWorker(
     override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
         val modelId = inputData.getString(KEY_MODEL_ID) ?: return@withContext Result.failure()
         val spec = LocalLlmCatalog.findPreset(modelId) ?: return@withContext Result.failure()
-        runCatching {
+        try {
             setForeground(createForegroundInfo(spec.displayName, 0L, spec.expectedSizeBytes))
+        } catch (e: Exception) {
+            if (e is CancellationException) throw e
         }
         var lastNotifUpdateMs = 0L
         try {

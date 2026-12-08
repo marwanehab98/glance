@@ -215,7 +215,7 @@ object LocalLlmModelManager {
 
             val reqBuilder = Request.Builder()
                 .url(spec.downloadUrl)
-                .header("User-Agent", "Glance-Android/1.6.1")
+                .header("User-Agent", "Glance-Android/1.6.2")
             if (existingBytes > 0L) {
                 reqBuilder.header("Range", "bytes=$existingBytes-")
             }
