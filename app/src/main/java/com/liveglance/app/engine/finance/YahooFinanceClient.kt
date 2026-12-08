@@ -1,6 +1,7 @@
 package com.liveglance.app.engine.finance
 
-import android.util.Log
+import com.liveglance.app.core.util.logOnFailure
+import com.liveglance.app.core.util.GlanceLog
 import androidx.compose.runtime.Immutable
 import com.liveglance.app.core.network.ApiResult
 import com.liveglance.app.core.network.HttpClient
@@ -63,6 +64,7 @@ data class TickerQuote(
 )
 
 object YahooFinanceClient {
+    private const val TAG = "YahooFinanceClient"
     const val DEFAULT_BASE_URL = "https://query1.finance.yahoo.com"
 
     fun fetchQuote(
@@ -91,7 +93,7 @@ object YahooFinanceClient {
                 currency = meta.currency
             )
         }
-    }.getOrNull()
+    }.logOnFailure(TAG, "fetchQuote($symbol) failed").getOrNull()
 
     fun searchTickers(
         query: String,
@@ -102,6 +104,7 @@ object YahooFinanceClient {
         else -> emptyList()
     }
 
+    @Suppress("TooGenericExceptionCaught")
     fun searchTickersResult(
         query: String,
         client: OkHttpClient = HttpClient.okHttp,
@@ -125,7 +128,7 @@ object YahooFinanceClient {
             }
         }
     } catch (e: Exception) {
-        Log.w("YahooFinanceClient", "searchTickers failed: ${e.message}")
+        GlanceLog.w(TAG, "searchTickers failed: ${e.message}")
         ApiResult.NetworkError(e.message ?: "Network error searching tickers")
     }
 }

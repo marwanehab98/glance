@@ -1,0 +1,79 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  GRADLE_OPTS: -Dorg.gradle.daemon=false
+
+jobs:
+  verify:
+    name: Detekt · Unit tests · Lint · Release build
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 25
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '25'
+
+      - name: Set up Android SDK
+        uses: android-actions/setup-android@v3
+        with:
+          packages: 'platform-tools platforms;android-37.1 build-tools;36.0.0'
+
+      - name: Set up Gradle
+        uses: gradle/actions/setup-gradle@v4
+
+      - name: Detekt (zero findings, no baseline)
+        run: ./gradlew :app:detekt --console=plain
+
+      - name: Unit tests (Robolectric + Compose)
+        run: ./gradlew :app:testDebugUnitTest --console=plain
+
+      - name: Compile baseline profile generator
+        run: ./gradlew :baselineprofile:compileNonMinifiedReleaseKotlin --console=plain
+
+      - name: Android Lint
+        run: ./gradlew :app:lintDebug --console=plain
+
+      - name: Release build (R8 + baseline profile)
+        run: ./gradlew :app:assembleRelease --console=plain
+
+      - name: Verify baseline profile is packaged
+        run: unzip -l app/build/outputs/apk/release/*.apk | grep -q 'assets/dexopt/baseline.prof'
+
+      - name: Upload reports
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: reports
+          path: |
+            app/build/reports/detekt/
+            app/build/reports/tests/
+            app/build/test-results/
+            app/build/reports/lint-results-debug.*
+            app/build/compose_compiler/
+          if-no-files-found: ignore
+
+      - name: Upload release APK
+        if: success()
+        uses: actions/upload-artifact@v4
+        with:
+          name: app-release-unsigned
+          path: app/build/outputs/apk/release/*.apk

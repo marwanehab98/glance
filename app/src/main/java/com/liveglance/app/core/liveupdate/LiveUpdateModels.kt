@@ -82,6 +82,9 @@ object LiveUpdateValidator {
     const val MAX_METRICS = 3
     const val MAX_ACTIONS = 3
 
+    /** Even two-segment split for dual-color ProgressStyle bars (segment lengths & midpoint). */
+    const val PROGRESS_HALF = 50
+
     fun sanitizeChipText(raw: String?): String? {
         if (raw.isNullOrBlank()) return null
         val trimmed = raw.trim()

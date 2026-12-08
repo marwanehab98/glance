@@ -5,6 +5,7 @@ import android.database.sqlite.SQLiteDatabase
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.PreferenceDataStoreFactory
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.doublePreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import androidx.room.Room
@@ -125,12 +126,13 @@ class RoomMigrationAndSecurityTest {
         val tmpDir = File(context.cacheDir, "prefs_sec_${System.nanoTime()}").apply { mkdirs() }
         val mainDs = PreferenceDataStoreFactory.create(produceFile = { File(tmpDir, "main.preferences_pb") })
         val secretsDs = PreferenceDataStoreFactory.create(produceFile = { File(tmpDir, "secrets.preferences_pb") })
+        val localDs = PreferenceDataStoreFactory.create(produceFile = { File(tmpDir, "local.preferences_pb") })
 
         // Seed legacy plaintext key in main DataStore
         val legacyKey = stringPreferencesKey("weather_api_key")
         mainDs.edit { it[legacyKey] = "my-secret-weather-key" }
 
-        val store = PreferencesStore(mainDs, secretsDs, AndroidKeystoreCipher("test_alias"))
+        val store = PreferencesStore(mainDs, secretsDs, localDs, AndroidKeystoreCipher("test_alias"))
         val settings = store.currentSettings()
         assertEquals("my-secret-weather-key", settings.weatherApiKey)
 
@@ -150,7 +152,7 @@ class RoomMigrationAndSecurityTest {
             override suspend fun updateData(transform: suspend (t: Preferences) -> Preferences): Preferences =
                 throw IOException("Corrupt disk")
         }
-        val resilientStore = PreferencesStore(failingDataStore, secretsDs, AndroidKeystoreCipher("test_alias"))
+        val resilientStore = PreferencesStore(failingDataStore, secretsDs, localDs, AndroidKeystoreCipher("test_alias"))
         val recovered = resilientStore.settingsFlow.first()
         assertTrue(recovered.enabledModules.isEmpty())
     }
@@ -238,5 +240,41 @@ class RoomMigrationAndSecurityTest {
             server.shutdown()
             LocalLlmModelManager.clearDownloadError()
         }
+    }
+
+    @Test
+    fun preferencesStoreMovesLastLocationOutOfCloudBackedPrefsIntoLocalStore() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val tmpDir = File(context.cacheDir, "prefs_loc_${System.nanoTime()}").apply { mkdirs() }
+        val mainDs = PreferenceDataStoreFactory.create(produceFile = { File(tmpDir, "main.preferences_pb") })
+        val secretsDs = PreferenceDataStoreFactory.create(produceFile = { File(tmpDir, "secrets.preferences_pb") })
+        val localDs = PreferenceDataStoreFactory.create(produceFile = { File(tmpDir, "local.preferences_pb") })
+
+        // Seed legacy coordinates in the cloud-backed main DataStore
+        val latKey = doublePreferencesKey("last_lat")
+        val lonKey = doublePreferencesKey("last_lon")
+        mainDs.edit {
+            it[latKey] = 30.04
+            it[lonKey] = 31.23
+        }
+
+        val store = PreferencesStore(mainDs, secretsDs, localDs, AndroidKeystoreCipher("test_alias"))
+        val settings = store.currentSettings()
+        assertEquals(30.04, settings.lastLat!!, 0.0001)
+        assertEquals(31.23, settings.lastLon!!, 0.0001)
+
+        // Coordinates must be removed from the backed-up store and live only in liveglance_local
+        val mainAfter = mainDs.data.first()
+        assertFalse(mainAfter.contains(latKey))
+        assertFalse(mainAfter.contains(lonKey))
+        val localAfter = localDs.data.first()
+        assertEquals(30.04, localAfter[latKey]!!, 0.0001)
+        assertEquals(31.23, localAfter[lonKey]!!, 0.0001)
+
+        // New fixes are written exclusively to the local store
+        store.saveLastLocation(51.5, -0.12)
+        assertFalse(mainDs.data.first().contains(latKey))
+        assertEquals(51.5, localDs.data.first()[latKey]!!, 0.0001)
+        assertEquals(51.5, store.fastCurrentSettings().lastLat!!, 0.0001)
     }
 }

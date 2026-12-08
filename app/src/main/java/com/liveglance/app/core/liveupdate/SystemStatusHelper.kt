@@ -1,5 +1,6 @@
 package com.liveglance.app.core.liveupdate
 
+import com.liveglance.app.core.util.logOnFailure
 import android.Manifest
 import android.app.AlarmManager
 import android.app.NotificationManager
@@ -27,6 +28,7 @@ data class SystemReadiness(
 )
 
 object SystemStatusHelper {
+    private const val TAG = "SystemStatusHelper"
 
     fun checkReadiness(context: Context): SystemReadiness {
         val nm = context.getSystemService(NotificationManager::class.java)
@@ -74,7 +76,11 @@ object SystemStatusHelper {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(primary) }
-            .onFailure { runCatching { context.startActivity(fallback) } }
+            .logOnFailure(TAG, "openPromotedNotificationSettings primary intent failed")
+            .onFailure {
+                runCatching { context.startActivity(fallback) }
+                    .logOnFailure(TAG, "openPromotedNotificationSettings fallback intent failed")
+            }
     }
 
     fun openNotificationListenerSettings(context: Context) {
@@ -87,7 +93,11 @@ object SystemStatusHelper {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(detail) }
-            .onFailure { runCatching { context.startActivity(fallback) } }
+            .logOnFailure(TAG, "openNotificationListenerSettings detail intent failed")
+            .onFailure {
+                runCatching { context.startActivity(fallback) }
+                    .logOnFailure(TAG, "openNotificationListenerSettings fallback intent failed")
+            }
     }
 
     fun openExactAlarmSettings(context: Context) {
@@ -96,6 +106,7 @@ object SystemStatusHelper {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+            .logOnFailure(TAG, "openExactAlarmSettings failed")
     }
 
     fun openAppDetailsSettings(context: Context) {
@@ -104,6 +115,7 @@ object SystemStatusHelper {
             addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         }
         runCatching { context.startActivity(intent) }
+            .logOnFailure(TAG, "openAppDetailsSettings failed")
     }
 
     private fun hasPerm(context: Context, permission: String): Boolean =

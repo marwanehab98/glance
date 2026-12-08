@@ -1,5 +1,7 @@
 package com.liveglance.app.ui.screens
 
+import androidx.annotation.PluralsRes
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.PaddingValues
@@ -18,20 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.rounded.TrendingUp
-import androidx.compose.material.icons.rounded.Air
-import androidx.compose.material.icons.rounded.Bedtime
-import androidx.compose.material.icons.rounded.CalendarMonth
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Flight
-import androidx.compose.material.icons.rounded.FlashlightOn
-import androidx.compose.material.icons.rounded.Headphones
-import androidx.compose.material.icons.rounded.LocalShipping
-import androidx.compose.material.icons.rounded.NotificationsActive
-import androidx.compose.material.icons.rounded.ShoppingBag
-import androidx.compose.material.icons.rounded.SportsSoccer
-import androidx.compose.material.icons.rounded.WarningAmber
-import androidx.compose.material.icons.rounded.WbCloudy
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -39,8 +28,10 @@ import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import com.liveglance.app.core.data.ActivityLogEntity
+import com.liveglance.app.R
 import com.liveglance.app.core.data.AppSettings
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.ModuleCategory
@@ -49,8 +40,11 @@ import com.liveglance.app.ui.components.ExpressiveGroupedRow
 import com.liveglance.app.ui.components.ExpressiveScreenHeader
 import com.liveglance.app.ui.components.ExpressiveSectionLabel
 import com.liveglance.app.ui.components.ExpressiveSwitch
+import com.liveglance.app.ui.components.GlanceIcons
 import com.liveglance.app.ui.components.LiveGlanceHeroCard
 import com.liveglance.app.ui.components.groupPositionFor
+import com.liveglance.app.ui.model.ActivityLogUi
+import com.liveglance.app.ui.model.HomeModuleCounts
 import com.liveglance.app.ui.theme.glancePageBackground
 
 private val MODULES_BY_CATEGORY: Map<ModuleCategory, List<FeatureModule>> =
@@ -59,30 +53,26 @@ private val MODULES_BY_CATEGORY: Map<ModuleCategory, List<FeatureModule>> =
     }
 
 fun moduleIcon(module: FeatureModule): ImageVector = when (module) {
-    FeatureModule.WEATHER -> Icons.Rounded.WbCloudy
-    FeatureModule.AIR_QUALITY -> Icons.Rounded.Air
-    FeatureModule.SEVERE_ALERTS -> Icons.Rounded.WarningAmber
-    FeatureModule.SPORTS -> Icons.Rounded.SportsSoccer
-    FeatureModule.FINANCE -> Icons.AutoMirrored.Rounded.TrendingUp
-    FeatureModule.TRAVEL -> Icons.Rounded.Flight
-    FeatureModule.UPCOMING -> Icons.Rounded.CalendarMonth
-    FeatureModule.FOOD_ORDERS -> Icons.Rounded.ShoppingBag
-    FeatureModule.PACKAGE_DELIVERY -> Icons.Rounded.LocalShipping
-    FeatureModule.BEDTIME -> Icons.Rounded.Bedtime
-    FeatureModule.CONNECTED_DEVICES -> Icons.Rounded.Headphones
-    FeatureModule.FLASHLIGHT -> Icons.Rounded.FlashlightOn
+    FeatureModule.WEATHER -> GlanceIcons.WbCloudy
+    FeatureModule.AIR_QUALITY -> GlanceIcons.Air
+    FeatureModule.SEVERE_ALERTS -> GlanceIcons.WarningAmber
+    FeatureModule.SPORTS -> GlanceIcons.SportsSoccer
+    FeatureModule.FINANCE -> GlanceIcons.TrendingUp
+    FeatureModule.TRAVEL -> GlanceIcons.Flight
+    FeatureModule.UPCOMING -> GlanceIcons.CalendarMonth
+    FeatureModule.FOOD_ORDERS -> GlanceIcons.ShoppingBag
+    FeatureModule.PACKAGE_DELIVERY -> GlanceIcons.LocalShipping
+    FeatureModule.BEDTIME -> GlanceIcons.Bedtime
+    FeatureModule.CONNECTED_DEVICES -> GlanceIcons.Headphones
+    FeatureModule.FLASHLIGHT -> GlanceIcons.FlashlightOn
 }
 
 @Composable
 fun HomeScreen(
     settings: AppSettings,
     readiness: SystemReadiness,
-    activeLogs: List<ActivityLogEntity>,
-    sportsCount: Int,
-    tickerCount: Int,
-    foodAppsCount: Int,
-    packageAppsCount: Int,
-    flightsCount: Int,
+    activeLogs: List<ActivityLogUi>,
+    counts: HomeModuleCounts,
     onHeroPillClick: () -> Unit,
     onToggleModule: (FeatureModule, Boolean) -> Unit,
     onOpenModuleConfig: (FeatureModule) -> Unit,
@@ -108,7 +98,7 @@ fun HomeScreen(
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         item(key = "header", contentType = "header") {
-            ExpressiveScreenHeader(title = "Glance")
+            ExpressiveScreenHeader(title = stringResource(R.string.app_name))
         }
 
         item(key = "hero", contentType = "hero") {
@@ -122,7 +112,7 @@ fun HomeScreen(
 
         if (activeLogs.isNotEmpty()) {
             item(key = "active_label", contentType = "section_label") {
-                ExpressiveSectionLabel("Active Live Updates")
+                ExpressiveSectionLabel(stringResource(R.string.home_active_header))
             }
             items(
                 count = activeLogs.size,
@@ -130,19 +120,19 @@ fun HomeScreen(
                 contentType = { "active_row" }
             ) { idx ->
                 val item = activeLogs[idx]
-                val mod = FeatureModule.fromKey(item.moduleKey)
+                val mod = item.module
                 ExpressiveGroupedRow(
                     position = groupPositionFor(idx, activeLogs.size),
                     title = item.title,
                     subtitle = item.body,
-                    icon = mod?.let { moduleIcon(it) } ?: Icons.Rounded.NotificationsActive,
+                    icon = mod?.let { moduleIcon(it) } ?: GlanceIcons.NotificationsActive,
                     useTertiaryBadge = idx % 2 == 1,
                     badgeText = item.chipText.takeIf { it.isNotBlank() },
                     trailing = {
                         IconButton(onClick = { onDismissActive(item.notificationId) }) {
                             Icon(
                                 imageVector = Icons.Rounded.Close,
-                                contentDescription = "Dismiss",
+                                contentDescription = stringResource(R.string.action_dismiss),
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                         }
@@ -154,7 +144,7 @@ fun HomeScreen(
         ModuleCategory.entries.forEach { category ->
             val modules = MODULES_BY_CATEGORY[category].orEmpty()
             item(key = "cat_${category.name}", contentType = "section_label") {
-                ExpressiveSectionLabel(category.label)
+                ExpressiveSectionLabel(stringResource(category.labelRes))
             }
             items(
                 count = modules.size,
@@ -164,17 +154,17 @@ fun HomeScreen(
                 val module = modules[idx]
                 val enabled = settings.isEnabled(module)
                 val dynamicSub = when (module) {
-                    FeatureModule.SPORTS -> if (sportsCount == 0) "No teams added · Tap to add" else "$sportsCount team(s) tracked"
-                    FeatureModule.FINANCE -> if (tickerCount == 0) "No tickers added · Tap to add" else "$tickerCount ticker(s) watched"
-                    FeatureModule.FOOD_ORDERS -> if (foodAppsCount == 0) "No apps watched · Tap to pick" else "$foodAppsCount delivery app(s)"
-                    FeatureModule.PACKAGE_DELIVERY -> if (packageAppsCount == 0) "No apps watched · Tap to pick" else "$packageAppsCount courier/shop app(s)"
-                    FeatureModule.TRAVEL -> if (flightsCount == 0) "Calendar flights + manual · Tap to add" else "$flightsCount flight(s) tracked"
-                    else -> module.subtitle
+                    FeatureModule.SPORTS -> countSubtitle(counts.sports, R.string.home_sports_empty, R.plurals.home_sports_count)
+                    FeatureModule.FINANCE -> countSubtitle(counts.tickers, R.string.home_finance_empty, R.plurals.home_finance_count)
+                    FeatureModule.FOOD_ORDERS -> countSubtitle(counts.foodApps, R.string.home_apps_empty, R.plurals.home_food_count)
+                    FeatureModule.PACKAGE_DELIVERY -> countSubtitle(counts.packageApps, R.string.home_apps_empty, R.plurals.home_package_count)
+                    FeatureModule.TRAVEL -> countSubtitle(counts.flights, R.string.home_travel_empty, R.plurals.home_travel_count)
+                    else -> stringResource(module.subtitleRes)
                 }
 
                 ExpressiveGroupedRow(
                     position = groupPositionFor(idx, modules.size),
-                    title = module.title,
+                    title = stringResource(module.titleRes),
                     subtitle = dynamicSub,
                     icon = moduleIcon(module),
                     useTertiaryBadge = idx % 2 == 1,
@@ -194,3 +184,7 @@ fun HomeScreen(
         item(key = "bottom_spacer", contentType = "spacer") { Spacer(Modifier.height(16.dp)) }
     }
 }
+
+@Composable
+private fun countSubtitle(count: Int, @StringRes emptyRes: Int, @PluralsRes countRes: Int): String =
+    if (count == 0) stringResource(emptyRes) else pluralStringResource(countRes, count, count)

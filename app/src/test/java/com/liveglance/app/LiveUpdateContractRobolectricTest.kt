@@ -12,7 +12,6 @@ import androidx.work.testing.TestListenableWorkerBuilder
 import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.FinanceTickerEntity
-import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.data.SportsTeamEntity
 import com.liveglance.app.core.data.WatchedAppEntity
 import com.liveglance.app.core.liveupdate.LiveMetricItem
@@ -50,13 +49,13 @@ class LiveUpdateContractRobolectricTest {
 
     @Before
     fun setUp() {
-        PreferencesStore.clearCacheForTests()
         context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
             .build()
         runBlocking {
-            val prefs = PreferencesStore(context)
+            (context as LiveGlanceApp).startupSync?.join()
+            val prefs = LiveGlanceApp.container(context).preferencesStore
             FeatureModule.entries.forEach { prefs.setModuleEnabled(it, false) }
         }
     }
@@ -85,14 +84,14 @@ class LiveUpdateContractRobolectricTest {
                     progress = 60,
                     segments = listOf(ProgressSegmentSpec(50, 0xFF1A73E8.toInt()), ProgressSegmentSpec(50, 0xFF34A853.toInt()))
                 )
-                2 -> LiveUpdateTemplate.BigText("Summary", "Expanded details for ${module.title}")
-                else -> LiveUpdateTemplate.Standard("Standard body for ${module.title}")
+                2 -> LiveUpdateTemplate.BigText("Summary", "Expanded details for ${context.getString(module.titleRes)}")
+                else -> LiveUpdateTemplate.Standard("Standard body for ${context.getString(module.titleRes)}")
             }
 
             val notif = publisher.buildNotification(
                 LiveUpdateRequest(
                     module = module,
-                    title = "${module.title} Live",
+                    title = "${context.getString(module.titleRes)} Live",
                     shortChipText = "12m",
                     template = template
                 )
@@ -158,7 +157,7 @@ class LiveUpdateContractRobolectricTest {
         assertTrue(db.watchedAppDao().getByCategory("FOOD").isEmpty())
         assertTrue(db.trackedFlightDao().getUpcomingOrActive(0L).isEmpty())
 
-        val prefs = PreferencesStore(context)
+        val prefs = LiveGlanceApp.container(context).preferencesStore
         assertTrue(prefs.currentSettings().enabledModules.isEmpty())
         assertTrue(prefs.currentSettings().dismissOriginalModules.isEmpty())
         assertEquals(7, FeatureModule.listenerDependentModules.size)
@@ -304,7 +303,7 @@ class LiveUpdateContractRobolectricTest {
         server.start()
         try {
             val base = server.url("").toString().trimEnd('/')
-            val prefs = PreferencesStore(context)
+            val prefs = LiveGlanceApp.container(context).preferencesStore
             prefs.setModuleEnabled(FeatureModule.WEATHER, true)
             prefs.setModuleEnabled(FeatureModule.AIR_QUALITY, true)
             prefs.setModuleEnabled(FeatureModule.FINANCE, true)

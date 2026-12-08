@@ -1,0 +1,36 @@
+# Curated startup baseline profile (human-readable ART profile rules).
+# Ships an AOT profile in release APKs/AABs even before a device-recorded profile exists.
+# Refresh with a connected API 36/37 device: ./gradlew :app:generateReleaseBaselineProfile
+#
+# Application + DI graph
+HSPLcom/liveglance/app/LiveGlanceApp;->**(**)**
+HSPLcom/liveglance/app/LiveGlanceApp$Companion;->**(**)**
+Lcom/liveglance/app/LiveGlanceApp;
+HSPLcom/liveglance/app/core/di/AppContainer;->**(**)**
+Lcom/liveglance/app/core/di/AppContainer;
+HSPLcom/liveglance/app/core/di/AppDispatchers;->**(**)**
+HSPLcom/liveglance/app/core/di/AppBannerBus;->**(**)**
+HSPLcom/liveglance/app/core/di/LiveGlanceWorkerFactory;->**(**)**
+# Settings / persistence
+HSPLcom/liveglance/app/core/data/PreferencesStore;->**(**)**
+HSPLcom/liveglance/app/core/data/PreferencesStore$**;->**(**)**
+Lcom/liveglance/app/core/data/PreferencesStore;
+HSPLcom/liveglance/app/core/data/AppSettings;->**(**)**
+HSPLcom/liveglance/app/core/data/FeatureModule;->**(**)**
+HSPLcom/liveglance/app/core/data/AppDatabase**;->**(**)**
+HSPLcom/liveglance/app/core/liveupdate/LiveUpdatePublisher;->**(**)**
+HSPLcom/liveglance/app/core/liveupdate/SystemStatusHelper;->**(**)**
+# Activity + Compose root
+HSPLcom/liveglance/app/MainActivity;->**(**)**
+Lcom/liveglance/app/MainActivity;
+HSPLcom/liveglance/app/MainActivityKt**;->**(**)**
+HSPLcom/liveglance/app/ui/MainViewModel;->**(**)**
+HSPLcom/liveglance/app/ui/MainViewModel$**;->**(**)**
+HSPLcom/liveglance/app/ui/AppViewModelFactory;->**(**)**
+HSPLcom/liveglance/app/ui/GlanceRoute**;->**(**)**
+# Screens, components & theme
+HSPLcom/liveglance/app/ui/screens/HomeScreenKt**;->**(**)**
+HSPLcom/liveglance/app/ui/components/ExpressiveComponentsKt**;->**(**)**
+HSPLcom/liveglance/app/ui/components/GlanceIcons;->**(**)**
+HSPLcom/liveglance/app/ui/theme/ThemeKt**;->**(**)**
+HSPLcom/liveglance/app/ui/model/**;->**(**)**

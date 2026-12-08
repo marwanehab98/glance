@@ -1,5 +1,6 @@
 package com.liveglance.app.ui.screens
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
@@ -16,11 +17,6 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.BrightnessHigh
-import androidx.compose.material.icons.rounded.BrightnessLow
-import androidx.compose.material.icons.rounded.FlashlightOff
-import androidx.compose.material.icons.rounded.FlashlightOn
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -47,14 +43,21 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.liveglance.app.LiveGlanceApp
+import com.liveglance.app.R
+import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.engine.device.TorchState
+import com.liveglance.app.ui.AppViewModelFactory
 import com.liveglance.app.ui.FlashlightViewModel
+import com.liveglance.app.ui.components.GlanceIcons
 import com.liveglance.app.ui.theme.glanceCardBackground
 import com.liveglance.app.ui.theme.glancePageBackground
 import kotlin.math.roundToInt
@@ -63,7 +66,9 @@ import kotlin.math.roundToInt
 @Composable
 fun FlashlightBrightnessModalSheet(
     onDismiss: () -> Unit,
-    vm: FlashlightViewModel = viewModel()
+    vm: FlashlightViewModel = viewModel(
+        factory = AppViewModelFactory(LiveGlanceApp.container(LocalContext.current))
+    )
 ) {
     val torchState by vm.torchState.collectAsStateWithLifecycle()
 
@@ -173,7 +178,7 @@ fun FlashlightBrightnessSheetContent(
                     contentAlignment = Alignment.Center
                 ) {
                     Icon(
-                        imageVector = if (torchState.isOn) Icons.Rounded.FlashlightOn else Icons.Rounded.FlashlightOff,
+                        imageVector = if (torchState.isOn) GlanceIcons.FlashlightOn else GlanceIcons.FlashlightOff,
                         contentDescription = null,
                         tint = badgeTint,
                         modifier = Modifier.size(26.dp)
@@ -182,23 +187,29 @@ fun FlashlightBrightnessSheetContent(
                 Spacer(Modifier.width(16.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(
-                        text = "Flashlight",
+                        text = stringResource(FeatureModule.FLASHLIGHT.titleRes),
                         style = MaterialTheme.typography.titleLarge,
                         fontWeight = FontWeight.SemiBold,
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
                         text = when {
-                            !torchState.supportsStrength -> if (torchState.isOn) "On · Single brightness hardware" else "Off"
-                            torchState.isOn -> "Level $activeLevel of $maxLevel"
-                            else -> "Off · Slide or pick a preset to turn on"
+                            !torchState.supportsStrength -> stringResource(
+                                if (torchState.isOn) R.string.flashlight_on_single else R.string.flashlight_off
+                            )
+                            torchState.isOn -> stringResource(R.string.flashlight_level, activeLevel, maxLevel)
+                            else -> stringResource(R.string.flashlight_off_hint)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
                 Text(
-                    text = if (torchState.isOn || isDragging) "$displayPercent%" else "Off",
+                    text = if (torchState.isOn || isDragging) {
+                        stringResource(R.string.flashlight_percent, displayPercent)
+                    } else {
+                        stringResource(R.string.flashlight_off)
+                    },
                     style = MaterialTheme.typography.headlineMedium,
                     fontWeight = FontWeight.Bold,
                     color = MaterialTheme.colorScheme.primary
@@ -225,8 +236,8 @@ fun FlashlightBrightnessSheetContent(
                         horizontalArrangement = Arrangement.spacedBy(10.dp)
                     ) {
                         Icon(
-                            imageVector = Icons.Rounded.BrightnessLow,
-                            contentDescription = "Min brightness",
+                            imageVector = GlanceIcons.BrightnessLow,
+                            contentDescription = stringResource(R.string.flashlight_min_brightness),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(20.dp)
                         )
@@ -256,8 +267,8 @@ fun FlashlightBrightnessSheetContent(
                             modifier = Modifier.weight(1f)
                         )
                         Icon(
-                            imageVector = Icons.Rounded.BrightnessHigh,
-                            contentDescription = "Max brightness",
+                            imageVector = GlanceIcons.BrightnessHigh,
+                            contentDescription = stringResource(R.string.flashlight_max_brightness),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(20.dp)
                         )
@@ -266,18 +277,18 @@ fun FlashlightBrightnessSheetContent(
                     // 1-tap precision preset pills
                     val presets = remember(maxLevel) {
                         listOf(
-                            "Min" to 1,
-                            "25%" to TorchState.percentToLevel(25, maxLevel),
-                            "50%" to TorchState.percentToLevel(50, maxLevel),
-                            "75%" to TorchState.percentToLevel(75, maxLevel),
-                            "Max" to maxLevel
-                        ).distinctBy { it.second }
+                            FlashPreset(R.string.flashlight_preset_min, null, 1),
+                            FlashPreset(R.string.flashlight_percent, 25, TorchState.percentToLevel(25, maxLevel)),
+                            FlashPreset(R.string.flashlight_percent, 50, TorchState.percentToLevel(50, maxLevel)),
+                            FlashPreset(R.string.flashlight_percent, 75, TorchState.percentToLevel(75, maxLevel)),
+                            FlashPreset(R.string.flashlight_preset_max, null, maxLevel)
+                        ).distinctBy { it.level }
                     }
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        presets.forEach { (label, level) ->
+                        presets.forEach { (labelRes, percent, level) ->
                             val selected = torchState.isOn && activeLevel == level
                             Surface(
                                 shape = CircleShape,
@@ -306,7 +317,7 @@ fun FlashlightBrightnessSheetContent(
                                     contentAlignment = Alignment.Center
                                 ) {
                                     Text(
-                                        text = label,
+                                        text = if (percent != null) stringResource(labelRes, percent) else stringResource(labelRes),
                                         style = MaterialTheme.typography.labelMedium,
                                         fontWeight = if (selected) FontWeight.Bold else FontWeight.Medium
                                     )
@@ -338,16 +349,18 @@ fun FlashlightBrightnessSheetContent(
                 .height(52.dp)
         ) {
             Icon(
-                imageVector = if (torchState.isOn) Icons.Rounded.FlashlightOff else Icons.Rounded.FlashlightOn,
+                imageVector = if (torchState.isOn) GlanceIcons.FlashlightOff else GlanceIcons.FlashlightOn,
                 contentDescription = null,
                 modifier = Modifier.size(20.dp)
             )
             Spacer(Modifier.width(8.dp))
             Text(
-                text = if (torchState.isOn) "Turn off flashlight" else "Turn on flashlight",
+                text = stringResource(if (torchState.isOn) R.string.flashlight_turn_off else R.string.flashlight_turn_on),
                 style = MaterialTheme.typography.titleSmall,
                 fontWeight = FontWeight.SemiBold
             )
         }
     }
 }
+
+private data class FlashPreset(@param:StringRes val labelRes: Int, val percent: Int?, val level: Int)

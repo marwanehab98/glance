@@ -1,138 +1,139 @@
 package com.liveglance.app.core.data
 
 import androidx.annotation.DrawableRes
+import androidx.annotation.StringRes
 import com.liveglance.app.R
 
-enum class ModuleCategory(val label: String) {
-    ENVIRONMENT("Environment"),
-    LIVE_TRACKING("Live tracking"),
-    SCHEDULE_ORDERS("Schedule & orders"),
-    DEVICE("Device")
+enum class ModuleCategory(@param:StringRes val labelRes: Int) {
+    ENVIRONMENT(R.string.category_environment),
+    LIVE_TRACKING(R.string.category_live_tracking),
+    SCHEDULE_ORDERS(R.string.category_schedule_orders),
+    DEVICE(R.string.category_device)
 }
 
 enum class FeatureModule(
     val key: String,
-    val title: String,
-    val subtitle: String,
+    @param:StringRes val titleRes: Int,
+    @param:StringRes val subtitleRes: Int,
     val category: ModuleCategory,
     val channelId: String,
-    val channelName: String,
+    @param:StringRes val channelNameRes: Int,
     @param:DrawableRes val notifIconRes: Int,
-    val dismissOriginalSubtitle: String? = null
+    @param:StringRes val dismissOriginalSubtitleRes: Int? = null
 ) {
     WEATHER(
         key = "weather",
-        title = "Weather",
-        subtitle = "Rain countdowns & smart daily briefs",
+        titleRes = R.string.module_weather_title,
+        subtitleRes = R.string.module_weather_subtitle,
         category = ModuleCategory.ENVIRONMENT,
         channelId = "live_weather",
-        channelName = "Weather Live Updates",
+        channelNameRes = R.string.module_weather_channel,
         notifIconRes = R.drawable.ic_notif_weather
     ),
     AIR_QUALITY(
         key = "air_quality",
-        title = "Air quality",
-        subtitle = "Alerts when local AQI crosses threshold",
+        titleRes = R.string.module_air_quality_title,
+        subtitleRes = R.string.module_air_quality_subtitle,
         category = ModuleCategory.ENVIRONMENT,
         channelId = "live_aqi",
-        channelName = "Air Quality Live Updates",
+        channelNameRes = R.string.module_air_quality_channel,
         notifIconRes = R.drawable.ic_notif_aqi
     ),
     SEVERE_ALERTS(
         key = "severe_alerts",
-        title = "Severe weather alerts",
-        subtitle = "Extreme weather & official warnings",
+        titleRes = R.string.module_severe_alerts_title,
+        subtitleRes = R.string.module_severe_alerts_subtitle,
         category = ModuleCategory.ENVIRONMENT,
         channelId = "live_alerts",
-        channelName = "Severe Weather Alerts",
+        channelNameRes = R.string.module_severe_alerts_channel,
         notifIconRes = R.drawable.ic_notif_alert,
-        dismissOriginalSubtitle = "Dismiss mirrored Pixel Weather severe alerts"
+        dismissOriginalSubtitleRes = R.string.module_severe_alerts_dismiss
     ),
     SPORTS(
         key = "sports",
-        title = "Sports",
-        subtitle = "Pre-game countdowns & live scores",
+        titleRes = R.string.module_sports_title,
+        subtitleRes = R.string.module_sports_subtitle,
         category = ModuleCategory.LIVE_TRACKING,
         channelId = "live_sports",
-        channelName = "Sports Live Updates",
+        channelNameRes = R.string.module_sports_channel,
         notifIconRes = R.drawable.ic_notif_sports
     ),
     FINANCE(
         key = "finance",
-        title = "Finance",
-        subtitle = "Price move alerts & market close brief",
+        titleRes = R.string.module_finance_title,
+        subtitleRes = R.string.module_finance_subtitle,
         category = ModuleCategory.LIVE_TRACKING,
         channelId = "live_finance",
-        channelName = "Finance Live Updates",
+        channelNameRes = R.string.module_finance_channel,
         notifIconRes = R.drawable.ic_notif_finance
     ),
     TRAVEL(
         key = "travel",
-        title = "Travel",
-        subtitle = "Calendar flights, manual tracking & gates",
+        titleRes = R.string.module_travel_title,
+        subtitleRes = R.string.module_travel_subtitle,
         category = ModuleCategory.LIVE_TRACKING,
         channelId = "live_travel",
-        channelName = "Travel Live Updates",
+        channelNameRes = R.string.module_travel_channel,
         notifIconRes = R.drawable.ic_notif_flight,
-        dismissOriginalSubtitle = "Dismiss watched airline gate & delay alerts"
+        dismissOriginalSubtitleRes = R.string.module_travel_dismiss
     ),
     UPCOMING(
         key = "upcoming",
-        title = "Upcoming",
-        subtitle = "Calendar countdowns, progress & reminders",
+        titleRes = R.string.module_upcoming_title,
+        subtitleRes = R.string.module_upcoming_subtitle,
         category = ModuleCategory.SCHEDULE_ORDERS,
         channelId = "live_upcoming",
-        channelName = "Upcoming Events Live Updates",
+        channelNameRes = R.string.module_upcoming_channel,
         notifIconRes = R.drawable.ic_notif_calendar,
-        dismissOriginalSubtitle = "Dismiss mirrored Tasks & Calendar reminders"
+        dismissOriginalSubtitleRes = R.string.module_upcoming_dismiss
     ),
     FOOD_ORDERS(
         key = "food_orders",
-        title = "Food & household orders",
-        subtitle = "Promote delivery & pickup progress",
+        titleRes = R.string.module_food_orders_title,
+        subtitleRes = R.string.module_food_orders_subtitle,
         category = ModuleCategory.SCHEDULE_ORDERS,
         channelId = "live_food",
-        channelName = "Food Order Live Updates",
+        channelNameRes = R.string.module_food_orders_channel,
         notifIconRes = R.drawable.ic_notif_food,
-        dismissOriginalSubtitle = "Dismiss watched delivery app alerts after promotion"
+        dismissOriginalSubtitleRes = R.string.module_food_orders_dismiss
     ),
     PACKAGE_DELIVERY(
         key = "package_delivery",
-        title = "Package delivery",
-        subtitle = "Promote out-for-delivery & parcel alerts",
+        titleRes = R.string.module_package_delivery_title,
+        subtitleRes = R.string.module_package_delivery_subtitle,
         category = ModuleCategory.SCHEDULE_ORDERS,
         channelId = "live_packages",
-        channelName = "Package Delivery Live Updates",
+        channelNameRes = R.string.module_package_delivery_channel,
         notifIconRes = R.drawable.ic_notif_package,
-        dismissOriginalSubtitle = "Dismiss watched courier alerts after promotion"
+        dismissOriginalSubtitleRes = R.string.module_package_delivery_dismiss
     ),
     BEDTIME(
         key = "bedtime",
-        title = "Bedtime",
-        subtitle = "Upcoming bedtime countdown & next alarm",
+        titleRes = R.string.module_bedtime_title,
+        subtitleRes = R.string.module_bedtime_subtitle,
         category = ModuleCategory.SCHEDULE_ORDERS,
         channelId = "live_bedtime",
-        channelName = "Bedtime Live Updates",
+        channelNameRes = R.string.module_bedtime_channel,
         notifIconRes = R.drawable.ic_notif_bedtime,
-        dismissOriginalSubtitle = "Dismiss Google Clock bedtime reminders"
+        dismissOriginalSubtitleRes = R.string.module_bedtime_dismiss
     ),
     CONNECTED_DEVICES(
         key = "connected_devices",
-        title = "Connected devices",
-        subtitle = "Brief Bluetooth battery & low-battery alert",
+        titleRes = R.string.module_connected_devices_title,
+        subtitleRes = R.string.module_connected_devices_subtitle,
         category = ModuleCategory.DEVICE,
         channelId = "live_bluetooth",
-        channelName = "Connected Devices Live Updates",
+        channelNameRes = R.string.module_connected_devices_channel,
         notifIconRes = R.drawable.ic_notif_bluetooth,
-        dismissOriginalSubtitle = "Dismiss companion earbud battery alerts"
+        dismissOriginalSubtitleRes = R.string.module_connected_devices_dismiss
     ),
     FLASHLIGHT(
         key = "flashlight",
-        title = "Flashlight",
-        subtitle = "Active timer, −/+ steps & brightness slider",
+        titleRes = R.string.module_flashlight_title,
+        subtitleRes = R.string.module_flashlight_subtitle,
         category = ModuleCategory.DEVICE,
         channelId = "live_flashlight",
-        channelName = "Flashlight Live Updates",
+        channelNameRes = R.string.module_flashlight_channel,
         notifIconRes = R.drawable.ic_notif_flashlight
     );
 
@@ -146,15 +147,18 @@ enum class FeatureModule(
 
     /** Deterministic dynamic slot inside this module's exclusive block (base+1..base+98). */
     fun notificationIdFor(slotKey: String): Int =
-        baseNotificationId + 1 + ((slotKey.hashCode() and 0x7FFFFFFF) % 98)
+        baseNotificationId + 1 + ((slotKey.hashCode() and Int.MAX_VALUE) % DYNAMIC_SLOT_COUNT)
 
     fun ownsNotificationId(id: Int): Boolean =
         id in baseNotificationId until (baseNotificationId + 100)
 
     val usesNotificationListener: Boolean
-        get() = dismissOriginalSubtitle != null
+        get() = dismissOriginalSubtitleRes != null
 
     companion object {
+        /** Dynamic slots base+1..base+98; base+99 is reserved for mirrored alerts. */
+        private const val DYNAMIC_SLOT_COUNT = 98
+
         val listenerDependentModules: List<FeatureModule> = listOf(
             FOOD_ORDERS,
             PACKAGE_DELIVERY,

@@ -2,14 +2,14 @@ package com.liveglance.app.engine.travel
 
 import android.content.Context
 import android.text.format.DateFormat
-import com.liveglance.app.core.data.AppDatabase
+import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.core.data.FeatureModule
-import com.liveglance.app.core.data.PreferencesStore
+import com.liveglance.app.core.di.AppContainer
 import com.liveglance.app.core.liveupdate.LiveMetricItem
 import com.liveglance.app.core.liveupdate.LiveMetricValue
-import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
+import com.liveglance.app.core.liveupdate.LiveUpdateValidator
 import com.liveglance.app.core.liveupdate.ProgressPointSpec
 import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
 import com.liveglance.app.engine.calendar.CalendarEngine
@@ -17,15 +17,24 @@ import com.liveglance.app.engine.calendar.ScheduleAlarmReceiver
 import java.util.Date
 
 object FlightTrackerEngine {
+    private const val REQ_FLIGHT_SYNC = 9016
+    private const val RESYNC_INTERVAL_MS = 10 * 60_000L
+    private const val DEPARTURE_SLACK_MS = 5_000L
+    private const val ARRIVAL_SLACK_MS = 2_000L
 
     private const val PRE_BOARDING_WINDOW_MS = 4 * 60 * 60 * 1000L
 
-    suspend fun evaluateAndPublish(context: Context, nowMs: Long = System.currentTimeMillis()) {
-        val prefs = PreferencesStore(context).currentSettings()
+    @Suppress("LongMethod")
+    suspend fun evaluateAndPublish(
+        context: Context,
+        nowMs: Long = System.currentTimeMillis(),
+        container: AppContainer = LiveGlanceApp.container(context)
+    ) {
+        val prefs = container.preferencesStore.currentSettings()
         if (!prefs.isEnabled(FeatureModule.TRAVEL)) return
 
-        val db = AppDatabase.getInstance(context)
-        val publisher = LiveUpdatePublisher(context, db)
+        val db = container.db
+        val publisher = container.publisher
         val flights = db.trackedFlightDao().getUpcomingOrActive(nowMs)
 
         val activeFlight = flights.firstOrNull { nowMs in it.departureEpochMs..it.arrivalEpochMs }
@@ -46,7 +55,7 @@ object FlightTrackerEngine {
                         module = FeatureModule.TRAVEL,
                         dedupKey = "flight_live_${activeFlight.flightNumber}_${activeFlight.departureEpochMs}",
                         title = "${activeFlight.flightNumber} · ${activeFlight.origin} → ${activeFlight.destination}",
-                        shortChipText = if (remMin >= 60) "${remMin / 60}h${remMin % 60}m".take(7) else "${remMin}m",
+                        shortChipText = if (remMin >= 60) "${remMin / 60}h${remMin % 60}m".take(LiveUpdateValidator.MAX_CHIP_CHARS) else "${remMin}m",
                         whenEpochMs = activeFlight.arrivalEpochMs,
                         usesChronometer = true,
                         chronometerCountDown = true,
@@ -54,24 +63,24 @@ object FlightTrackerEngine {
                             body = "In flight · $remText remaining · Arrives ${formatTime(context, activeFlight.arrivalEpochMs)}",
                             progress = pct,
                             segments = listOf(
-                                ProgressSegmentSpec(50, 0xFF1A73E8.toInt()),
-                                ProgressSegmentSpec(50, 0xFF00BFA5.toInt())
+                                ProgressSegmentSpec(LiveUpdateValidator.PROGRESS_HALF, 0xFF1A73E8.toInt()),
+                                ProgressSegmentSpec(LiveUpdateValidator.PROGRESS_HALF, 0xFF00BFA5.toInt())
                             ),
-                            points = listOf(ProgressPointSpec(50, 0xFF4C5CEB.toInt()))
+                            points = listOf(ProgressPointSpec(LiveUpdateValidator.PROGRESS_HALF, 0xFF4C5CEB.toInt()))
                         )
                     )
                 )
                 CalendarEngine.scheduleExactAlarm(
                     context,
-                    9016,
+                    REQ_FLIGHT_SYNC,
                     ScheduleAlarmReceiver.ACTION_SYNC_FLIGHT,
-                    (nowMs + 10 * 60_000L).coerceAtMost(activeFlight.arrivalEpochMs + 2_000L)
+                    (nowMs + RESYNC_INTERVAL_MS).coerceAtMost(activeFlight.arrivalEpochMs + ARRIVAL_SLACK_MS)
                 )
             }
 
             boardingFlight != null -> {
                 val minsToDep = ((boardingFlight.departureEpochMs - nowMs) / 60_000L).coerceAtLeast(1)
-                val chip = if (minsToDep >= 60) "${minsToDep / 60}h${minsToDep % 60}m".take(7) else "${minsToDep}m"
+                val chip = if (minsToDep >= 60) "${minsToDep / 60}h${minsToDep % 60}m".take(LiveUpdateValidator.MAX_CHIP_CHARS) else "${minsToDep}m"
                 val metrics = buildList {
                     add(LiveMetricItem("Departs", LiveMetricValue.CountdownVal(boardingFlight.departureEpochMs)))
                     if (boardingFlight.gate.isNotBlank()) {
@@ -100,7 +109,7 @@ object FlightTrackerEngine {
                     context,
                     CalendarEngine.REQ_FLIGHT,
                     ScheduleAlarmReceiver.ACTION_SYNC_FLIGHT,
-                    (nowMs + 10 * 60_000L).coerceAtMost(boardingFlight.departureEpochMs + 5_000L)
+                    (nowMs + RESYNC_INTERVAL_MS).coerceAtMost(boardingFlight.departureEpochMs + DEPARTURE_SLACK_MS)
                 )
             }
 

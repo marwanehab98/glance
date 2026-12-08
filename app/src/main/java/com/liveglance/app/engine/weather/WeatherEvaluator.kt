@@ -1,3 +1,6 @@
+// WMO weather-code tables, AQI bands & meteorological thresholds are documented domain values.
+@file:Suppress("MagicNumber")
+
 package com.liveglance.app.engine.weather
 
 import androidx.annotation.DrawableRes
@@ -94,6 +97,7 @@ object WeatherEvaluator {
     fun formatTemp(celsius: Double, useFahrenheit: Boolean): Int =
         if (useFahrenheit) ((celsius * 9.0 / 5.0) + 32.0).roundToInt() else celsius.roundToInt()
 
+    @Suppress("ComplexCondition", "CyclomaticComplexMethod", "LongMethod", "ReturnCount")
     fun evaluateSmartWeather(
         forecast: OpenMeteoForecastResponse,
         useFahrenheit: Boolean,
@@ -214,6 +218,7 @@ object WeatherEvaluator {
         )
     }
 
+    @Suppress("CyclomaticComplexMethod")
     fun evaluateSevereWeather(
         forecast: OpenMeteoForecastResponse,
         officialAlerts: List<WeatherApiAlertItem> = emptyList(),

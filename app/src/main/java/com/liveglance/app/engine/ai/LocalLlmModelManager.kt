@@ -1,9 +1,10 @@
 package com.liveglance.app.engine.ai
 
+import com.liveglance.app.core.util.GlanceLog
+import com.liveglance.app.LiveGlanceApp
 import android.content.Context
 import android.net.Uri
 import android.provider.OpenableColumns
-import android.util.Log
 import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.Data
@@ -11,7 +12,6 @@ import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import com.liveglance.app.core.data.PreferencesStore
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
@@ -42,14 +42,18 @@ internal enum class DownloadOutcome {
     PERMANENT_ERROR
 }
 
+@Suppress("TooManyFunctions")
 object LocalLlmModelManager {
+    private const val HTTP_RANGE_NOT_SATISFIABLE = 416
+    private const val PROGRESS_EMIT_INTERVAL_MS = 200L
+    private const val MAX_ERROR_MESSAGE_CHARS = 140
 
     private const val TAG = "LocalLlmModelManager"
     private const val MODELS_DIR_NAME = "llm_models"
     private const val MIN_CUSTOM_MODEL_BYTES = 10_000_000L // 10 MB sanity floor
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.e(TAG, "Uncaught LocalLlmModelManager coroutine exception", throwable)
+        GlanceLog.e(TAG, "Uncaught LocalLlmModelManager coroutine exception", throwable)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
 
@@ -96,7 +100,7 @@ object LocalLlmModelManager {
                             legacyFile.copyTo(target, overwrite = true)
                             legacyFile.delete()
                         }.onFailure {
-                            Log.w(TAG, "Failed migrating legacy model ${legacyFile.name}: ${it.message}")
+                            GlanceLog.w(TAG, "Failed migrating legacy model ${legacyFile.name}: ${it.message}")
                         }
                     }
                 } else {
@@ -191,6 +195,7 @@ object LocalLlmModelManager {
         client: OkHttpClient = downloadClient
     ): Boolean = downloadModelWithOutcome(context, spec, client) == DownloadOutcome.SUCCESS
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth", "ReturnCount", "TooGenericExceptionCaught")
     internal suspend fun downloadModelWithOutcome(
         context: Context,
         spec: LocalLlmModelSpec,
@@ -229,7 +234,7 @@ object LocalLlmModelManager {
             }
             try {
                 call.execute().use { response ->
-                    if (response.code == 416) {
+                    if (response.code == HTTP_RANGE_NOT_SATISFIABLE) {
                         partFile.delete()
                         _downloadState.value = LlmDownloadState.Error("Resume range expired; retrying download")
                         return DownloadOutcome.RETRYABLE_ERROR
@@ -263,7 +268,7 @@ object LocalLlmModelManager {
                                 output.write(buffer, 0, read)
                                 downloaded += read
                                 val now = System.currentTimeMillis()
-                                if (now - lastEmitMs >= 200L) {
+                                if (now - lastEmitMs >= PROGRESS_EMIT_INTERVAL_MS) {
                                     lastEmitMs = now
                                     _downloadState.value = LlmDownloadState.Downloading(
                                         modelId = spec.id,
@@ -309,7 +314,7 @@ object LocalLlmModelManager {
             }
 
             refreshInstalled(appContext)
-            PreferencesStore(appContext).setSelectedLlmModelId(spec.id)
+            LiveGlanceApp.container(appContext).preferencesStore.setSelectedLlmModelId(spec.id)
             _downloadState.value = LlmDownloadState.Idle
             return DownloadOutcome.SUCCESS
         } catch (ce: CancellationException) {
@@ -318,13 +323,13 @@ object LocalLlmModelManager {
         } catch (e: IOException) {
             // Preserve .part on transient network/disk errors so HTTP Range resume can continue
             _downloadState.value = LlmDownloadState.Error(
-                e.message?.take(140) ?: "Network error downloading ${spec.displayName}"
+                e.message?.take(MAX_ERROR_MESSAGE_CHARS) ?: "Network error downloading ${spec.displayName}"
             )
             return DownloadOutcome.RETRYABLE_ERROR
         } catch (e: Exception) {
             partFile.delete()
             _downloadState.value = LlmDownloadState.Error(
-                e.message?.take(140) ?: "Failed to download ${spec.displayName}"
+                e.message?.take(MAX_ERROR_MESSAGE_CHARS) ?: "Failed to download ${spec.displayName}"
             )
             return DownloadOutcome.PERMANENT_ERROR
         } finally {
@@ -376,6 +381,7 @@ object LocalLlmModelManager {
         }
     }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "ThrowsCount", "TooGenericExceptionCaught")
     fun importLocalModel(context: Context, uri: Uri, onComplete: (Result<InstalledLlmModel>) -> Unit = {}) {
         val appContext = context.applicationContext
         if (activeDownloadJob?.isActive == true || !isDownloadRunning.compareAndSet(false, true)) {
@@ -428,7 +434,7 @@ object LocalLlmModelManager {
                 val matched = installed.firstOrNull { it.fileName == sanitizedName }
                     ?: throw IllegalStateException("Imported model could not be indexed")
 
-                PreferencesStore(appContext).setSelectedLlmModelId(matched.id)
+                LiveGlanceApp.container(appContext).preferencesStore.setSelectedLlmModelId(matched.id)
                 _downloadState.value = LlmDownloadState.Idle
                 onComplete(Result.success(matched))
             } catch (ce: CancellationException) {
@@ -437,7 +443,7 @@ object LocalLlmModelManager {
                 throw ce
             } catch (e: Exception) {
                 partFile.delete()
-                val msg = e.message?.take(140) ?: "Failed to import model"
+                val msg = e.message?.take(MAX_ERROR_MESSAGE_CHARS) ?: "Failed to import model"
                 _downloadState.value = LlmDownloadState.Error(msg)
                 onComplete(Result.failure(e))
             } finally {
@@ -455,7 +461,7 @@ object LocalLlmModelManager {
         File(target.absolutePath).delete()
 
         val remaining = refreshInstalled(appContext)
-        val prefs = PreferencesStore(appContext)
+        val prefs = LiveGlanceApp.container(appContext).preferencesStore
         if (prefs.fastCurrentSettings().selectedLlmModelId == modelId) {
             prefs.setSelectedLlmModelId(remaining.firstOrNull()?.id.orEmpty())
         }

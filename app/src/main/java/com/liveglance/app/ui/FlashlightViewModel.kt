@@ -1,13 +1,13 @@
 package com.liveglance.app.ui
 
-import android.app.Application
-import androidx.lifecycle.AndroidViewModel
+import androidx.lifecycle.ViewModel
+import com.liveglance.app.core.di.AppContainer
 import com.liveglance.app.engine.device.FlashlightController
 import com.liveglance.app.engine.device.TorchState
 import kotlinx.coroutines.flow.StateFlow
 
-class FlashlightViewModel(application: Application) : AndroidViewModel(application) {
-    private val appContext = application.applicationContext
+class FlashlightViewModel(container: AppContainer) : ViewModel() {
+    private val appContext = container.appContext
 
     val torchState: StateFlow<TorchState> = FlashlightController.torchState
 

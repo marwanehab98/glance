@@ -3,10 +3,8 @@ package com.liveglance.app.engine.calendar
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.liveglance.app.core.data.AppDatabase
+import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.core.data.FeatureModule
-import com.liveglance.app.core.data.PreferencesStore
-import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.goAsyncWithTimeout
 import com.liveglance.app.engine.sports.SportsScheduleWorker
 import com.liveglance.app.engine.travel.FlightTrackerEngine
@@ -24,21 +22,20 @@ class ScheduleAlarmReceiver : BroadcastReceiver() {
                     FlightTrackerEngine.evaluateAndPublish(appContext)
                 }
                 ACTION_SYNC_SPORTS_LIVE -> {
-                    val settings = PreferencesStore(appContext).currentSettings()
-                    val db = AppDatabase.getInstance(appContext)
-                    val teams = db.sportsTeamDao().getAll()
+                    val container = LiveGlanceApp.container(appContext)
+                    val settings = container.preferencesStore.currentSettings()
+                    val teams = container.db.sportsTeamDao().getAll()
                     if (!settings.isEnabled(FeatureModule.SPORTS) || teams.isEmpty()) {
                         CalendarEngine.cancelAlarm(appContext, CalendarEngine.REQ_SPORTS_LIVE, ACTION_SYNC_SPORTS_LIVE)
                         return@goAsyncWithTimeout
                     }
-                    val publisher = LiveUpdatePublisher(appContext, db)
-                    val stillLive = SportsScheduleWorker.pollTeamsAndPublish(publisher, teams)
+                    val stillLive = SportsScheduleWorker.pollTeamsAndPublish(container.publisher, teams)
                     if (stillLive) {
                         CalendarEngine.scheduleExactAlarm(
                             appContext,
                             CalendarEngine.REQ_SPORTS_LIVE,
                             ACTION_SYNC_SPORTS_LIVE,
-                            System.currentTimeMillis() + SportsScheduleWorker.LIVE_POLL_INTERVAL_MS
+                            container.clock.millis() + SportsScheduleWorker.LIVE_POLL_INTERVAL_MS
                         )
                     } else {
                         CalendarEngine.cancelAlarm(appContext, CalendarEngine.REQ_SPORTS_LIVE, ACTION_SYNC_SPORTS_LIVE)

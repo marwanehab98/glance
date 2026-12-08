@@ -1,6 +1,7 @@
 package com.liveglance.app.engine.sports
 
-import android.util.Log
+import com.liveglance.app.core.util.logOnFailure
+import com.liveglance.app.core.util.GlanceLog
 import androidx.compose.runtime.Immutable
 import com.liveglance.app.core.network.ApiResult
 import com.liveglance.app.core.network.HttpClient
@@ -183,6 +184,8 @@ data class MatchSnapshot(
 )
 
 object EspnClient {
+    const val FALLBACK_ABBREVIATION_CHARS = 3
+    private const val TAG = "EspnClient"
     const val DEFAULT_BASE_URL = "https://site.api.espn.com"
     const val DEFAULT_SEARCH_BASE_URL = "https://site.web.api.espn.com"
     const val ALL_COMPETITIONS_LEAGUE = "all"
@@ -221,6 +224,7 @@ object EspnClient {
         else -> emptyList()
     }
 
+    @Suppress("TooGenericExceptionCaught")
     fun searchTeamsGlobalResult(
         query: String,
         client: OkHttpClient = HttpClient.okHttp,
@@ -254,7 +258,9 @@ object EspnClient {
                             TeamSearchResult(
                                 espnTeamId = item.id,
                                 displayName = item.displayName,
-                                abbreviation = item.abbreviation.ifBlank { item.displayName.take(3).uppercase(Locale.ROOT) },
+                                abbreviation = item.abbreviation.ifBlank {
+                                    item.displayName.take(FALLBACK_ABBREVIATION_CHARS).uppercase(Locale.ROOT)
+                                },
                                 sport = item.sport.lowercase(Locale.ROOT),
                                 league = storedLeague,
                                 leagueLabel = label,
@@ -267,7 +273,7 @@ object EspnClient {
             }
         }
     } catch (e: Exception) {
-        Log.w("EspnClient", "searchTeamsGlobal failed: ${e.message}")
+        GlanceLog.w(TAG, "searchTeamsGlobal failed: ${e.message}")
         ApiResult.NetworkError(e.message ?: "Network error searching teams")
     }
 
@@ -281,6 +287,7 @@ object EspnClient {
         else -> emptyList()
     }
 
+    @Suppress("TooGenericExceptionCaught")
     fun fetchTeamsForLeagueResult(
         sport: String,
         league: String,
@@ -300,7 +307,7 @@ object EspnClient {
             }
         }
     } catch (e: Exception) {
-        Log.w("EspnClient", "fetchTeamsForLeague failed: ${e.message}")
+        GlanceLog.w(TAG, "fetchTeamsForLeague failed: ${e.message}")
         ApiResult.NetworkError(e.message ?: "Network error loading league")
     }
 
@@ -315,7 +322,7 @@ object EspnClient {
             if (!resp.isSuccessful) return null
             HttpClient.json.decodeFromString<EspnScoreboardResponse>(resp.body.string())
         }
-    }.getOrNull()
+    }.logOnFailure(TAG, "fetchScoreboard failed").getOrNull()
 
     /**
      * Fetches the next scheduled/live event for a soccer team across ALL ESPN competitions
@@ -333,8 +340,9 @@ object EspnClient {
             val event = detail.team?.nextEvent?.firstOrNull() ?: return null
             eventToSnapshot(event)
         }
-    }.getOrNull()
+    }.logOnFailure(TAG, "fetchSoccerTeamNextMatch failed").getOrNull()
 
+    @Suppress("LoopWithTooManyJumpStatements")
     fun findTeamMatch(scoreboard: EspnScoreboardResponse, espnTeamId: String): MatchSnapshot? {
         for (event in scoreboard.events) {
             val comp = event.competitions.firstOrNull() ?: continue
@@ -354,8 +362,8 @@ object EspnClient {
 
         return MatchSnapshot(
             eventId = event.id,
-            homeAbbr = home.team.abbreviation.ifBlank { home.team.displayName.take(3).uppercase(Locale.ROOT) },
-            awayAbbr = away.team.abbreviation.ifBlank { away.team.displayName.take(3).uppercase(Locale.ROOT) },
+            homeAbbr = home.team.abbreviation.ifBlank { home.team.displayName.take(FALLBACK_ABBREVIATION_CHARS).uppercase(Locale.ROOT) },
+            awayAbbr = away.team.abbreviation.ifBlank { away.team.displayName.take(FALLBACK_ABBREVIATION_CHARS).uppercase(Locale.ROOT) },
             homeName = home.team.shortDisplayName.ifBlank { home.team.displayName },
             awayName = away.team.shortDisplayName.ifBlank { away.team.displayName },
             homeScore = home.resolvedScore.ifBlank { "0" },

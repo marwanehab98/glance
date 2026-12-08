@@ -11,8 +11,7 @@ import androidx.work.PeriodicWorkRequestBuilder
 import androidx.work.WorkManager
 import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.core.data.FeatureModule
-import com.liveglance.app.core.data.PreferencesStore
-import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
+import com.liveglance.app.core.di.AppContainer
 import com.liveglance.app.core.liveupdate.goAsyncWithTimeout
 import com.liveglance.app.engine.calendar.CalendarEngine
 import com.liveglance.app.engine.calendar.ScheduleAlarmReceiver
@@ -20,10 +19,12 @@ import com.liveglance.app.engine.device.DeviceMonitorService
 import com.liveglance.app.engine.finance.FinanceWorker
 import com.liveglance.app.engine.sports.SportsScheduleWorker
 import com.liveglance.app.engine.weather.WeatherWorker
+import com.liveglance.app.core.util.logOnFailure
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
 object EngineScheduler {
+    private const val TAG = "EngineScheduler"
     private const val WORK_WEATHER = "liveglance_weather_periodic"
     private const val WORK_SPORTS = "liveglance_sports_periodic"
     private const val WORK_FINANCE = "liveglance_finance_periodic"
@@ -34,12 +35,15 @@ object EngineScheduler {
 
     suspend fun syncAllSchedules(
         context: Context,
-        allowForegroundServiceStart: Boolean = false
+        allowForegroundServiceStart: Boolean = false,
+        container: AppContainer = LiveGlanceApp.container(context)
     ) {
-        val appContext = context.applicationContext
-        val settings = PreferencesStore(appContext).currentSettings()
-        val wm = runCatching { WorkManager.getInstance(appContext) }.getOrNull()
-        val publisher = LiveUpdatePublisher(appContext)
+        val appContext = container.appContext
+        val settings = container.preferencesStore.currentSettings()
+        val wm = runCatching { WorkManager.getInstance(appContext) }
+            .logOnFailure(TAG, "WorkManager unavailable; skipping periodic scheduling")
+            .getOrNull()
+        val publisher = container.publisher
         publisher.ensureChannels()
 
         // Environment: #1 Weather, #6 AQI, #7 Severe Alerts

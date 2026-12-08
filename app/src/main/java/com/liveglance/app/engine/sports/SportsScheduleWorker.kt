@@ -3,37 +3,37 @@ package com.liveglance.app.engine.sports
 import android.content.Context
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
+import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.R
-import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.FeatureModule
-import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.data.SportsTeamEntity
+import com.liveglance.app.core.di.AppContainer
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
+import com.liveglance.app.core.liveupdate.LiveUpdateValidator
 import com.liveglance.app.core.liveupdate.ProgressPointSpec
 import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
 import com.liveglance.app.engine.calendar.CalendarEngine
 import com.liveglance.app.engine.calendar.ScheduleAlarmReceiver
 import java.util.Locale
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
-class SportsScheduleWorker(
+class SportsScheduleWorker@JvmOverloads constructor(
     appContext: Context,
-    params: WorkerParameters
+    params: WorkerParameters,
+    private val container: AppContainer = LiveGlanceApp.container(appContext)
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val settings = PreferencesStore(applicationContext).currentSettings()
+    override suspend fun doWork(): Result = withContext(container.dispatchers.io) {
+        val settings = container.preferencesStore.currentSettings()
         if (!settings.isEnabled(FeatureModule.SPORTS)) return@withContext Result.success()
 
-        val db = AppDatabase.getInstance(applicationContext)
-        val teams = db.sportsTeamDao().getAll()
+        val teams = container.db.sportsTeamDao().getAll()
         if (teams.isEmpty()) return@withContext Result.success()
 
         val baseUrl = inputData.getString(KEY_ESPN_BASE_URL) ?: EspnClient.DEFAULT_BASE_URL
-        val publisher = LiveUpdatePublisher(applicationContext, db)
+        val publisher = container.publisher
         val hasLiveOrImminent = pollTeamsAndPublish(publisher, teams, baseUrl)
 
         if (hasLiveOrImminent && inputData.getBoolean(KEY_START_LIVE_SERVICE, true)) {
@@ -42,7 +42,7 @@ class SportsScheduleWorker(
                 context = applicationContext,
                 reqCode = CalendarEngine.REQ_SPORTS_LIVE,
                 action = ScheduleAlarmReceiver.ACTION_SYNC_SPORTS_LIVE,
-                triggerAtMs = System.currentTimeMillis() + LIVE_POLL_INTERVAL_MS
+                triggerAtMs = container.clock.millis() + LIVE_POLL_INTERVAL_MS
             )
         } else {
             CalendarEngine.cancelAlarm(
@@ -56,6 +56,8 @@ class SportsScheduleWorker(
     }
 
     companion object {
+        /** Keep showing a final score for 4h after kickoff. */
+        private const val FINAL_SCORE_WINDOW_MS = 4 * 60 * 60_000L
         const val KEY_ESPN_BASE_URL = "espn_base_url"
         const val KEY_START_LIVE_SERVICE = "start_live_service"
         const val LIVE_POLL_INTERVAL_MS = 60_000L
@@ -64,6 +66,7 @@ class SportsScheduleWorker(
          * Polls ESPN scoreboards (using soccer/all/scoreboard + soccer/all/teams/{id} for all-competitions
          * soccer coverage) and publishes promoted ProgressStyle Live Updates with team crests.
          */
+        @Suppress("CyclomaticComplexMethod", "LoopWithTooManyJumpStatements")
         suspend fun pollTeamsAndPublish(
             publisher: LiveUpdatePublisher,
             teams: List<SportsTeamEntity>,
@@ -104,7 +107,7 @@ class SportsScheduleWorker(
                             hasLiveOrImminent = true
                             publishPreGameCountdown(publisher, match, minsUntil)
                         }
-                        match.state == "post" && (nowMs - match.startEpochMs) in 0..(4 * 60 * 60_000L) -> {
+                        match.state == "post" && (nowMs - match.startEpochMs) in 0..FINAL_SCORE_WINDOW_MS -> {
                             publishMatchLiveUpdate(publisher, match)
                         }
                     }
@@ -147,10 +150,10 @@ class SportsScheduleWorker(
                         body = "Starts in $minsUntil min · ${match.homeAbbr} vs ${match.awayAbbr}",
                         progress = 0,
                         segments = listOf(
-                            ProgressSegmentSpec(50, homeColor),
-                            ProgressSegmentSpec(50, awayColor)
+                            ProgressSegmentSpec(LiveUpdateValidator.PROGRESS_HALF, homeColor),
+                            ProgressSegmentSpec(LiveUpdateValidator.PROGRESS_HALF, awayColor)
                         ),
-                        points = listOf(ProgressPointSpec(50, 0xFFFFFFFF.toInt())),
+                        points = listOf(ProgressPointSpec(LiveUpdateValidator.PROGRESS_HALF, 0xFFFFFFFF.toInt())),
                         startIconBitmap = homeCrest,
                         endIconBitmap = awayCrest,
                         trackerIconRes = R.drawable.ic_notif_sports
@@ -168,7 +171,7 @@ class SportsScheduleWorker(
             val chip = if (match.state == "in") {
                 if ("$scoreStr $clockShort".length <= 7) "$scoreStr $clockShort" else scoreStr
             } else {
-                "$scoreStr FT".take(7)
+                "$scoreStr FT".take(LiveUpdateValidator.MAX_CHIP_CHARS)
             }
             val homeColor = SportsBadgeRenderer.readableSegmentColor(match.homeColorHex, 0xFF2979FF.toInt())
             val awayColor = SportsBadgeRenderer.readableSegmentColor(match.awayColorHex, 0xFFEF5350.toInt())
@@ -205,10 +208,10 @@ class SportsScheduleWorker(
                         body = statusLine,
                         progress = matchProgress,
                         segments = listOf(
-                            ProgressSegmentSpec(50, homeColor),
-                            ProgressSegmentSpec(50, awayColor)
+                            ProgressSegmentSpec(LiveUpdateValidator.PROGRESS_HALF, homeColor),
+                            ProgressSegmentSpec(LiveUpdateValidator.PROGRESS_HALF, awayColor)
                         ),
-                        points = listOf(ProgressPointSpec(50, 0xFFFFFFFF.toInt())),
+                        points = listOf(ProgressPointSpec(LiveUpdateValidator.PROGRESS_HALF, 0xFFFFFFFF.toInt())),
                         startIconBitmap = homeCrest,
                         endIconBitmap = awayCrest,
                         trackerIconRes = R.drawable.ic_notif_sports

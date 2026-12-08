@@ -1,7 +1,7 @@
 package com.liveglance.app.core.liveupdate
 
+import com.liveglance.app.core.util.GlanceLog
 import android.content.BroadcastReceiver
-import android.util.Log
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -17,6 +17,7 @@ import kotlinx.coroutines.withTimeout
  * (preventing Android's 10-second receiver ANR) and guarantees scope cancellation and
  * [BroadcastReceiver.PendingResult.finish] invocation.
  */
+@Suppress("TooGenericExceptionCaught")
 internal fun BroadcastReceiver.goAsyncWithTimeout(
     tag: String,
     timeoutMs: Long = 8_000L,
@@ -25,7 +26,7 @@ internal fun BroadcastReceiver.goAsyncWithTimeout(
 ) {
     val pendingResult = goAsync() ?: return
     val handler = CoroutineExceptionHandler { _, throwable ->
-        Log.e(tag, "BroadcastReceiver coroutine failed", throwable)
+        GlanceLog.e(tag, "BroadcastReceiver coroutine failed", throwable)
     }
     val scope = CoroutineScope(SupervisorJob() + dispatcher + handler)
     scope.launch {
@@ -36,7 +37,7 @@ internal fun BroadcastReceiver.goAsyncWithTimeout(
         } catch (ce: CancellationException) {
             throw ce
         } catch (e: Exception) {
-            Log.w(tag, "BroadcastReceiver work failed: ${e.message}", e)
+            GlanceLog.w(tag, "BroadcastReceiver work failed: ${e.message}", e)
         } finally {
             scope.cancel()
             pendingResult.finish()

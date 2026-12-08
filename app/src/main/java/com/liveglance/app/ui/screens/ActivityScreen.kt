@@ -1,6 +1,7 @@
 package com.liveglance.app.ui.screens
 
 import android.text.format.DateFormat
+import androidx.annotation.StringRes
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.horizontalScroll
@@ -32,8 +33,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Add
-import androidx.compose.material.icons.rounded.DeleteOutline
-import androidx.compose.material.icons.rounded.NotificationsActive
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -49,28 +48,50 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLayoutDirection
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import com.liveglance.app.core.data.ActivityLogEntity
+import com.liveglance.app.R
 import com.liveglance.app.core.data.FeatureModule
+import com.liveglance.app.core.data.ModuleCategory
 import com.liveglance.app.core.liveupdate.SystemReadiness
 import com.liveglance.app.ui.components.ExpressiveFilterChip
 import com.liveglance.app.ui.components.ExpressiveGroupedRow
 import com.liveglance.app.ui.components.ExpressiveScreenHeader
 import com.liveglance.app.ui.components.ExpressiveSectionLabel
+import com.liveglance.app.ui.components.GlanceIcons
 import com.liveglance.app.ui.components.GroupPosition
 import com.liveglance.app.ui.components.groupPositionFor
+import com.liveglance.app.ui.model.ActivityLogUi
 import com.liveglance.app.ui.theme.glanceCardBackground
 import com.liveglance.app.ui.theme.glancePageBackground
 import java.util.Date
 
-private val ACTIVITY_FILTERS = listOf("All", "Active", "Environment", "Live tracking", "Schedule & orders", "Device")
+/** Activity log filter chips; persisted by enum name so it survives config change & process death. */
+enum class ActivityFilter(@param:StringRes val labelRes: Int, private val category: ModuleCategory? = null) {
+    ALL(R.string.activity_filter_all),
+    ACTIVE(R.string.activity_filter_active),
+    ENVIRONMENT(ModuleCategory.ENVIRONMENT.labelRes, ModuleCategory.ENVIRONMENT),
+    LIVE_TRACKING(ModuleCategory.LIVE_TRACKING.labelRes, ModuleCategory.LIVE_TRACKING),
+    SCHEDULE_ORDERS(ModuleCategory.SCHEDULE_ORDERS.labelRes, ModuleCategory.SCHEDULE_ORDERS),
+    DEVICE(ModuleCategory.DEVICE.labelRes, ModuleCategory.DEVICE);
+
+    fun matches(entry: ActivityLogUi): Boolean = when (this) {
+        ALL -> true
+        ACTIVE -> entry.active
+        else -> entry.module?.category == category
+    }
+
+    fun apply(logs: List<ActivityLogUi>): List<ActivityLogUi> =
+        if (this == ALL) logs else logs.filter(::matches)
+}
 
 @Composable
 fun ActivityScreen(
-    logs: List<ActivityLogEntity>,
+    logs: List<ActivityLogUi>,
     readiness: SystemReadiness,
     onOpenTestParser: () -> Unit,
     onSendQuickTest: () -> Unit,
@@ -79,17 +100,9 @@ fun ActivityScreen(
 ) {
     val context = LocalContext.current
     val layoutDirection = LocalLayoutDirection.current
-    var selectedFilter by rememberSaveable { mutableStateOf("All") }
+    var selectedFilter by rememberSaveable { mutableStateOf(ActivityFilter.ALL) }
 
-    val filtered = remember(logs, selectedFilter) {
-        when (selectedFilter) {
-            "All" -> logs
-            "Active" -> logs.filter { it.active }
-            else -> logs.filter { entry ->
-                FeatureModule.fromKey(entry.moduleKey)?.category?.label == selectedFilter
-            }
-        }
-    }
+    val filtered = remember(logs, selectedFilter) { selectedFilter.apply(logs) }
 
     val activeCount = remember(logs) { logs.count { it.active } }
     val timeFormatter = remember(context) { DateFormat.getTimeFormat(context) }
@@ -112,7 +125,7 @@ fun ActivityScreen(
         verticalArrangement = Arrangement.spacedBy(3.dp)
     ) {
         item(key = "header", contentType = "header") {
-            ExpressiveScreenHeader(title = "Activity")
+            ExpressiveScreenHeader(title = stringResource(R.string.tab_activity))
         }
 
         // Material 3 Expressive Activity Summary Hero Card
@@ -129,21 +142,22 @@ fun ActivityScreen(
                     horizontalAlignment = Alignment.CenterHorizontally
                 ) {
                     Text(
-                        text = "Live Updates Log",
+                        text = stringResource(R.string.activity_log_title),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.SemiBold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = "${logs.size} Posted",
+                        text = pluralStringResource(R.plurals.activity_posted_count, logs.size, logs.size),
                         style = MaterialTheme.typography.displaySmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.primary
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = buildString {
-                            append("$activeCount active now")
-                            if (readiness.advancedProtectionEnabled) append(" · Advanced Protection compatible")
+                        text = if (readiness.advancedProtectionEnabled) {
+                            pluralStringResource(R.plurals.activity_active_now_ap, activeCount, activeCount)
+                        } else {
+                            pluralStringResource(R.plurals.activity_active_now, activeCount, activeCount)
                         },
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -164,7 +178,9 @@ fun ActivityScreen(
                                 modifier = Modifier.padding(horizontal = 14.dp)
                             ) {
                                 Text(
-                                    text = if (readiness.promotedLiveUpdatesAllowed) "Promoted ON" else "Promoted OFF",
+                                    text = stringResource(
+                                        if (readiness.promotedLiveUpdatesAllowed) R.string.activity_promoted_on else R.string.activity_promoted_off
+                                    ),
                                     style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -184,14 +200,14 @@ fun ActivityScreen(
                                     verticalAlignment = Alignment.CenterVertically
                                 ) {
                                     Icon(
-                                        imageVector = Icons.Rounded.DeleteOutline,
-                                        contentDescription = "Clear",
+                                        imageVector = GlanceIcons.DeleteOutline,
+                                        contentDescription = null,
                                         tint = MaterialTheme.colorScheme.onSecondaryContainer,
                                         modifier = Modifier.size(16.dp)
                                     )
                                     Spacer(Modifier.width(4.dp))
                                     Text(
-                                        text = "Clear",
+                                        text = stringResource(R.string.action_clear),
                                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.SemiBold),
                                         color = MaterialTheme.colorScheme.onSecondaryContainer
                                     )
@@ -232,34 +248,34 @@ fun ActivityScreen(
                         )
                         Spacer(Modifier.width(6.dp))
                         Text(
-                            text = "Test parser",
+                            text = stringResource(R.string.activity_test_parser),
                             style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.SemiBold),
                             maxLines = 1
                         )
                     }
                 }
 
-                ACTIVITY_FILTERS.forEach { label ->
+                ActivityFilter.entries.forEach { filter ->
                     ExpressiveFilterChip(
-                        label = label,
-                        selected = selectedFilter == label,
-                        onClick = { selectedFilter = label }
+                        label = stringResource(filter.labelRes),
+                        selected = selectedFilter == filter,
+                        onClick = { selectedFilter = filter }
                     )
                 }
             }
         }
 
         item(key = "section_recent", contentType = "section_label") {
-            ExpressiveSectionLabel("Recent")
+            ExpressiveSectionLabel(stringResource(R.string.activity_recent))
         }
 
         if (filtered.isEmpty()) {
             item(key = "empty", contentType = "empty") {
                 ExpressiveGroupedRow(
                     position = GroupPosition.SINGLE,
-                    title = "No Live Updates yet",
-                    subtitle = "Enable a module on Home or tap here to fire a test Live Update.",
-                    icon = Icons.Rounded.NotificationsActive,
+                    title = stringResource(R.string.activity_empty_title),
+                    subtitle = stringResource(R.string.activity_empty_subtitle),
+                    icon = GlanceIcons.NotificationsActive,
                     useTertiaryBadge = true,
                     onClick = onSendQuickTest
                 )
@@ -271,15 +287,15 @@ fun ActivityScreen(
                 contentType = { "log_row" }
             ) { idx ->
                 val item = filtered[idx]
-                val mod = FeatureModule.fromKey(item.moduleKey)
+                val mod = item.module
                 val timeStr = timeFormatter.format(Date(item.timestampMs))
                 ExpressiveGroupedRow(
                     position = groupPositionFor(idx, filtered.size),
                     title = item.title,
-                    subtitle = "${item.sourceApp} · ${item.templateType} · $timeStr\n${item.body}",
-                    icon = mod?.let { moduleIcon(it) } ?: Icons.Rounded.NotificationsActive,
+                    subtitle = stringResource(R.string.activity_row_subtitle, item.sourceApp, item.templateType, timeStr, item.body),
+                    icon = mod?.let { moduleIcon(it) } ?: GlanceIcons.NotificationsActive,
                     useTertiaryBadge = idx % 2 == 1,
-                    badgeText = if (item.active) "LIVE" else item.chipText.takeIf { it.isNotBlank() }
+                    badgeText = if (item.active) stringResource(R.string.badge_live) else item.chipText.takeIf { it.isNotBlank() }
                 )
             }
         }

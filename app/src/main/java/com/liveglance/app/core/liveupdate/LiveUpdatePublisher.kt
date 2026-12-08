@@ -1,5 +1,6 @@
 package com.liveglance.app.core.liveupdate
 
+import com.liveglance.app.core.util.GlanceLog
 import android.Manifest
 import android.app.Notification
 import android.app.NotificationChannel
@@ -11,7 +12,6 @@ import android.content.pm.PackageManager
 import android.graphics.drawable.Icon
 import android.os.Build
 import android.os.Bundle
-import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.room.withTransaction
 import com.liveglance.app.LiveGlanceApp
@@ -39,6 +39,13 @@ class LiveUpdatePublisher(
     private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO
 ) {
     private val appContext: Context = context.applicationContext
+
+    /**
+     * Per-instance (not process-wide) so every publisher bound to a fresh NotificationManager
+     * (e.g. a new test Application) re-creates its channels; the container keeps one per process.
+     */
+    @Volatile
+    private var channelsInitialized = false
     private val notificationManager: NotificationManager =
         appContext.getSystemService(NotificationManager::class.java)
 
@@ -50,8 +57,8 @@ class LiveUpdatePublisher(
             } else {
                 NotificationManager.IMPORTANCE_DEFAULT
             }
-            val channel = NotificationChannel(module.channelId, module.channelName, importance).apply {
-                description = module.subtitle
+            val channel = NotificationChannel(module.channelId, appContext.getString(module.channelNameRes), importance).apply {
+                description = appContext.getString(module.subtitleRes)
                 setShowBadge(false)
                 enableVibration(module == FeatureModule.SEVERE_ALERTS)
                 if (module != FeatureModule.SEVERE_ALERTS) {
@@ -78,6 +85,7 @@ class LiveUpdatePublisher(
         return existing.expiresAtMs > nowMs
     }
 
+    @Suppress("LongMethod")
     suspend fun publish(
         request: LiveUpdateRequest,
         bypassDismissCheck: Boolean = false
@@ -86,7 +94,7 @@ class LiveUpdatePublisher(
 
         val validationIssues = LiveUpdateValidator.validate(request)
         if (validationIssues.isNotEmpty()) {
-            Log.w(TAG, "Invalid LiveUpdateRequest for ${request.module.key}: $validationIssues")
+            GlanceLog.w(TAG, "Invalid LiveUpdateRequest for ${request.module.key}: $validationIssues")
             return PublishResult(
                 posted = false,
                 promotableCharacteristics = false,
@@ -192,8 +200,9 @@ class LiveUpdatePublisher(
         }
     }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth")
     fun buildNotification(request: LiveUpdateRequest): Notification {
-        val title = request.title.ifBlank { request.module.title }
+        val title = request.title.ifBlank { appContext.getString(request.module.titleRes) }
         val builder = Notification.Builder(appContext, request.module.channelId)
             .setSmallIcon(request.smallIconRes ?: request.module.notifIconRes)
             .setContentTitle(title)
@@ -223,7 +232,7 @@ class LiveUpdatePublisher(
             putBoolean("android.app.preferSmallIcon", true)
         }
         builder.addExtras(promoExtras)
-        if (Build.VERSION.SDK_INT >= 37 || Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
+        if (Build.VERSION.SDK_INT >= API_METRIC_STYLE || Build.VERSION.SDK_INT_FULL >= Build.VERSION_CODES_FULL.BAKLAVA_1) {
             runCatching { builder.setRequestPromotedOngoing(true) }
         }
 
@@ -234,7 +243,7 @@ class LiveUpdatePublisher(
         }
 
         // Avoid duplicate header timer when MetricStyle (API 37+) already renders a TimeDifference metric
-        val metricHandlesTime = Build.VERSION.SDK_INT >= 37 &&
+        val metricHandlesTime = Build.VERSION.SDK_INT >= API_METRIC_STYLE &&
             request.template is LiveUpdateTemplate.Metric &&
             request.template.metrics.any {
                 it.value is LiveMetricValue.CountdownVal || it.value is LiveMetricValue.StopwatchVal
@@ -304,7 +313,7 @@ class LiveUpdatePublisher(
 
             is LiveUpdateTemplate.Metric -> {
                 val safeMetrics = template.metrics.take(LiveUpdateValidator.MAX_METRICS)
-                if (Build.VERSION.SDK_INT >= 37 && safeMetrics.isNotEmpty()) {
+                if (Build.VERSION.SDK_INT >= API_METRIC_STYLE && safeMetrics.isNotEmpty()) {
                     val metricStyle = Notification.MetricStyle()
                     safeMetrics.forEach { item ->
                         val label = LiveUpdateValidator.sanitizeMetricLabel(item.label)
@@ -391,7 +400,7 @@ class LiveUpdatePublisher(
         }
         return PendingIntent.getActivity(
             appContext,
-            9000,
+            REQ_DEFAULT_LAUNCH,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -433,9 +442,9 @@ class LiveUpdatePublisher(
     }
 
     companion object {
+        /** First platform release with Notification.MetricStyle & SDK_INT_FULL minor-release checks. */
+        private const val API_METRIC_STYLE = 37
+        private const val REQ_DEFAULT_LAUNCH = 9000
         private const val TAG = "LiveUpdatePublisher"
-
-        @Volatile
-        private var channelsInitialized = false
     }
 }

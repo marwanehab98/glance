@@ -14,6 +14,10 @@ data class AppDispatchers(
     val main: CoroutineDispatcher = Dispatchers.Main
 )
 
+/**
+ * Process-wide manual dependency graph. Every Activity, ViewModel, Worker, Receiver, Service
+ * and engine resolves its collaborators from the single instance owned by `LiveGlanceApp`.
+ */
 class AppContainer(
     context: Context,
     val dispatchers: AppDispatchers = AppDispatchers(),
@@ -24,7 +28,10 @@ class AppContainer(
         context = context.applicationContext,
         db = db,
         ioDispatcher = dispatchers.io
-    )
+    ),
+    val bannerBus: AppBannerBus = AppBannerBus()
 ) {
     val appContext: Context = context.applicationContext
+
+    val workerFactory: LiveGlanceWorkerFactory by lazy { LiveGlanceWorkerFactory(this) }
 }

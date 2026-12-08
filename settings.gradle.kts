@@ -24,3 +24,4 @@ dependencyResolutionManagement {
 
 rootProject.name = "LiveGlance"
 include(":app")
+include(":baselineprofile")

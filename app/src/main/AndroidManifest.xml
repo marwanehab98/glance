@@ -117,6 +117,19 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- Disable WorkManager's default initializer so LiveGlanceApp's Configuration.Provider
+             (custom LiveGlanceWorkerFactory backed by AppContainer) is always used -->
+        <provider
+            android:name="androidx.startup.InitializationProvider"
+            android:authorities="${applicationId}.androidx-startup"
+            android:exported="false"
+            tools:node="merge">
+            <meta-data
+                android:name="androidx.work.WorkManagerInitializer"
+                android:value="androidx.startup"
+                tools:node="remove" />
+        </provider>
+
         <!-- Live Update notification action buttons (Dismiss, Refresh, Torch Off/Dim) -->
         <receiver
             android:name=".core.liveupdate.LiveUpdateActionReceiver"

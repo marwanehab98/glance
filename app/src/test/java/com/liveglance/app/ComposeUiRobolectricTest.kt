@@ -1,9 +1,16 @@
 package com.liveglance.app
 
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.size
+import androidx.compose.material3.Icon
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.test.assertIsDisplayed
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
@@ -12,13 +19,19 @@ import androidx.compose.ui.test.onNodeWithText
 import androidx.compose.ui.test.performClick
 import androidx.compose.ui.test.performTextClearance
 import androidx.compose.ui.test.performTextInput
+import androidx.compose.ui.unit.dp
 import com.liveglance.app.core.data.AppSettings
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.liveupdate.SystemReadiness
 import com.liveglance.app.engine.device.TorchState
 import com.liveglance.app.ui.components.ExpressiveSearchBar
 import com.liveglance.app.ui.components.FloatingExpressiveNavDock
+import com.liveglance.app.ui.components.GlanceIcons
 import com.liveglance.app.ui.components.MainTab
+import com.liveglance.app.ui.model.ActivityLogUi
+import com.liveglance.app.ui.model.HomeModuleCounts
+import com.liveglance.app.ui.model.LoadError
+import com.liveglance.app.ui.screens.ActivityFilter
 import com.liveglance.app.ui.screens.ActivityScreen
 import com.liveglance.app.ui.screens.FinanceConfigScreen
 import com.liveglance.app.ui.screens.FlashlightBrightnessSheetContent
@@ -31,9 +44,8 @@ import com.liveglance.app.ui.screens.TestParserScreen
 import com.liveglance.app.ui.screens.WatchedAppsScreen
 import com.liveglance.app.ui.theme.LiveGlanceTheme
 import com.liveglance.app.ui.theme.glanceCardBackground
-import androidx.compose.material3.MaterialTheme
-import androidx.compose.ui.graphics.Color
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -67,11 +79,7 @@ class ComposeUiRobolectricTest {
                     settings = AppSettings(),
                     readiness = readyState,
                     activeLogs = emptyList(),
-                    sportsCount = 0,
-                    tickerCount = 0,
-                    foodAppsCount = 0,
-                    packageAppsCount = 0,
-                    flightsCount = 0,
+                    counts = HomeModuleCounts(),
                     onHeroPillClick = {},
                     onToggleModule = { _, _ -> },
                     onOpenModuleConfig = { clickedModule = it },
@@ -217,7 +225,7 @@ class ComposeUiRobolectricTest {
                     teamSearchResults = emptyList(),
                     leagueTeams = emptyList(),
                     isSearching = false,
-                    searchError = "Network timeout",
+                    searchError = LoadError.Network,
                     onSearchTeams = { retriedSports = true },
                     onClearSearch = {},
                     onAddSearchTeam = {},
@@ -302,5 +310,94 @@ class ComposeUiRobolectricTest {
         composeRule.onNode(hasSetTextAction()).performTextClearance()
         composeRule.waitForIdle()
         assertEquals("", parentQuery)
+    }
+
+    private fun log(id: Long, moduleKey: String, title: String, active: Boolean) = ActivityLogUi(
+        id = id,
+        moduleKey = moduleKey,
+        title = title,
+        body = "Body $id",
+        chipText = "",
+        templateType = "STANDARD",
+        sourceApp = "Glance",
+        timestampMs = 1_700_000_000_000L + id,
+        active = active,
+        notificationId = 1000 + id.toInt()
+    )
+
+    @Test
+    fun activityFilterMatchesCategoriesActiveStateAndUnknownModules() {
+        val logs = listOf(
+            log(1, FeatureModule.WEATHER.key, "Rain soon", active = true),
+            log(2, FeatureModule.FINANCE.key, "AAPL moved", active = false),
+            log(3, FeatureModule.FLASHLIGHT.key, "Torch on", active = true),
+            log(4, "removed_module", "Legacy row", active = false)
+        )
+        assertEquals(logs, ActivityFilter.ALL.apply(logs))
+        assertEquals(listOf(1L, 3L), ActivityFilter.ACTIVE.apply(logs).map { it.id })
+        assertEquals(listOf(1L), ActivityFilter.ENVIRONMENT.apply(logs).map { it.id })
+        assertEquals(listOf(2L), ActivityFilter.LIVE_TRACKING.apply(logs).map { it.id })
+        assertEquals(listOf(3L), ActivityFilter.DEVICE.apply(logs).map { it.id })
+        assertTrue(ActivityFilter.SCHEDULE_ORDERS.apply(logs).isEmpty())
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1600dp")
+    fun activityScreenFilterChipsNarrowTheLogList() {
+        val logs = listOf(
+            log(1, FeatureModule.WEATHER.key, "Rain soon", active = true),
+            log(2, FeatureModule.FINANCE.key, "AAPL moved", active = false)
+        )
+        composeRule.setContent {
+            LiveGlanceTheme(dynamicColor = false) {
+                ActivityScreen(
+                    logs = logs,
+                    readiness = readyState,
+                    onOpenTestParser = {},
+                    onSendQuickTest = {},
+                    onClearLogs = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("2 Posted").assertIsDisplayed()
+        composeRule.onNodeWithText("Rain soon").assertIsDisplayed()
+        composeRule.onNodeWithText("AAPL moved").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Live tracking").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("AAPL moved").assertIsDisplayed()
+        composeRule.onNodeWithText("Rain soon").assertDoesNotExist()
+
+        composeRule.onNodeWithText("Active").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Rain soon").assertIsDisplayed()
+        composeRule.onNodeWithText("AAPL moved").assertDoesNotExist()
+    }
+
+    @Test
+    fun glanceIconsAreMaterialSizedNonEmptyAndRender() {
+        val icons = GlanceIcons::class.java.declaredMethods
+            .filter { it.name.startsWith("get") && it.returnType == ImageVector::class.java && it.parameterCount == 0 }
+            .associate { it.name.removePrefix("get") to it.invoke(GlanceIcons) as ImageVector }
+        assertEquals(35, icons.size)
+        icons.forEach { (name, vector) ->
+            assertEquals(name, 24f, vector.viewportWidth)
+            assertEquals(name, 24f, vector.viewportHeight)
+            assertEquals(name, 24.dp, vector.defaultWidth)
+            assertTrue("$name has no paths", vector.root.size > 0)
+        }
+        val mirrored = icons.filterValues { it.autoMirror }.keys
+        assertEquals(setOf("OpenInNew", "ReceiptLong", "ReceiptLongOutlined", "TrendingUp"), mirrored)
+
+        composeRule.setContent {
+            LiveGlanceTheme(dynamicColor = false) {
+                Column {
+                    icons.forEach { (name, vector) ->
+                        Icon(vector, contentDescription = name, modifier = Modifier.size(24.dp))
+                    }
+                }
+            }
+        }
+        icons.keys.forEach { name -> composeRule.onNodeWithContentDescription(name).assertExists() }
     }
 }

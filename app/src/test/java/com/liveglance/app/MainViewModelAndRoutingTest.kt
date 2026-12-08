@@ -11,7 +11,10 @@ import com.liveglance.app.core.di.AppContainer
 import com.liveglance.app.core.di.AppDispatchers
 import com.liveglance.app.core.liveupdate.NotificationDeepLinkRouter
 import com.liveglance.app.engine.sports.EspnClient
+import com.liveglance.app.core.data.WatchedAppCategory
 import com.liveglance.app.ui.MainViewModel
+import com.liveglance.app.ui.SportsConfigViewModel
+import com.liveglance.app.ui.WatchedAppsViewModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.async
@@ -60,7 +63,7 @@ class MainViewModelAndRoutingTest {
     }
 
     @Test
-    fun mainViewModelMigratesSoccerTeamsTransactionallyAndDeliversRepeatedBanners() = runTest(testDispatcher) {
+    fun featureViewModelsMigrateSoccerTeamsIsolateCategoriesAndDeliverRepeatedBanners() = runTest(testDispatcher) {
         // Seed duplicate legacy per-league soccer rows
         db.sportsTeamDao().upsert(SportsTeamEntity("soccer:eng.1:364", "soccer", "eng.1", "364", "Liverpool", "LIV"))
         db.sportsTeamDao().upsert(SportsTeamEntity("soccer:uefa.champions:364", "soccer", "uefa.champions", "364", "Liverpool", "LIV"))
@@ -70,14 +73,15 @@ class MainViewModelAndRoutingTest {
             dispatchers = AppDispatchers(io = testDispatcher, default = testDispatcher, main = testDispatcher),
             db = db
         )
-        val vm = MainViewModel(app, container)
+        SportsConfigViewModel(container)
         advanceUntilIdle()
 
         val teams = db.sportsTeamDao().getAll()
         assertEquals(1, teams.size)
         assertEquals("soccer:${EspnClient.ALL_COMPETITIONS_LEAGUE}:364", teams.first().id)
 
-        // Channel bannerEvents must deliver repeated identical messages without dropping the second
+        // Channel-backed AppBannerBus must deliver repeated identical messages without dropping the second
+        val vm = MainViewModel(container)
         val collected = async { vm.bannerEvents.take(2).toList() }
         vm.emitBanner("Refreshing active modules…")
         vm.emitBanner("Refreshing active modules…")
@@ -85,12 +89,14 @@ class MainViewModelAndRoutingTest {
         assertEquals(listOf("Refreshing active modules…", "Refreshing active modules…"), collected.await())
 
         // Per-category watched app toggle must keep categories isolated
-        vm.toggleWatchedApp("com.uber", "Uber", "FOOD", currentlyWatched = false)
-        vm.toggleWatchedApp("com.uber", "Uber", "PACKAGE", currentlyWatched = false)
+        val foodVm = WatchedAppsViewModel(container, WatchedAppCategory.FOOD)
+        val packageVm = WatchedAppsViewModel(container, WatchedAppCategory.PACKAGE)
+        foodVm.toggleWatchedApp("com.uber", "Uber", currentlyWatched = false)
+        packageVm.toggleWatchedApp("com.uber", "Uber", currentlyWatched = false)
         advanceUntilIdle()
         assertEquals(2, db.watchedAppDao().findByPackage("com.uber").size)
 
-        vm.toggleWatchedApp("com.uber", "Uber", "FOOD", currentlyWatched = true)
+        foodVm.toggleWatchedApp("com.uber", "Uber", currentlyWatched = true)
         advanceUntilIdle()
         val remaining = db.watchedAppDao().findByPackage("com.uber")
         assertEquals(1, remaining.size)

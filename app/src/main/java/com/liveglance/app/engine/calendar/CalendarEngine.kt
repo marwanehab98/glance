@@ -12,9 +12,8 @@ import android.provider.CalendarContract
 import android.text.format.DateFormat
 import androidx.core.content.ContextCompat
 import androidx.core.net.toUri
-import com.liveglance.app.core.data.AppDatabase
+import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.core.data.FeatureModule
-import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.data.TrackedFlightEntity
 import com.liveglance.app.core.liveupdate.LiveMetricItem
 import com.liveglance.app.core.liveupdate.LiveMetricValue
@@ -22,7 +21,9 @@ import com.liveglance.app.core.liveupdate.LiveUpdateAction
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
+import com.liveglance.app.core.liveupdate.LiveUpdateValidator
 import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
+import com.liveglance.app.core.util.logOnFailure
 import com.liveglance.app.engine.travel.FlightTrackerEngine
 import java.text.SimpleDateFormat
 import java.time.Instant
@@ -69,6 +70,19 @@ internal data class CalendarEvalResult(
 )
 
 object CalendarEngine {
+    private const val SHOW_DAYS_AFTER_MINUTES = 23 * 60
+    private const val ALARM_SLACK_MS = 2_000L
+    private const val BEDTIME_ALARM_SLACK_MS = 5_000L
+    private const val EVENT_REQ_MASK = 0xFFF
+    private const val REQ_EVENT_OPEN_BASE = 5000
+    private const val SQL_IN_BATCH_SIZE = 200
+
+    // Instances projection column indices
+    private const val COL_END = 3
+    private const val COL_LOCATION = 4
+    private const val COL_DESCRIPTION = 5
+    private const val COL_ALL_DAY = 6
+    private const val TAG = "CalendarEngine"
 
     private val MEETING_URL_REGEX = Regex(
         """https://(?:meet\.google\.com|[\w.-]*zoom\.us|teams\.microsoft\.com|webex\.com)/\S+""",
@@ -110,6 +124,7 @@ object CalendarEngine {
         return utcDate.atStartOfDay(zone).toInstant().toEpochMilli()
     }
 
+    @Suppress("ComplexCondition")
     internal fun formatCountdownChip(
         event: CalendarEventItem,
         targetStartMs: Long,
@@ -126,11 +141,11 @@ object CalendarEngine {
             val eventDate = Instant.ofEpochMilli(targetStartMs).atZone(zone).toLocalDate()
             if (eventDate == today) return "Today"
             val days = java.time.temporal.ChronoUnit.DAYS.between(today, eventDate).coerceAtLeast(1)
-            return "${days}d".take(7)
+            return "${days}d".take(LiveUpdateValidator.MAX_CHIP_CHARS)
         }
         val totalMin = (diffMs / 60_000L).coerceAtLeast(1)
         return when {
-            totalMin >= 23 * 60 -> {
+            totalMin >= SHOW_DAYS_AFTER_MINUTES -> {
                 val days = ((totalMin + 12 * 60) / (24 * 60)).coerceAtLeast(1)
                 "${days}d"
             }
@@ -138,12 +153,13 @@ object CalendarEngine {
                 val h = totalMin / 60
                 val m = totalMin % 60
                 val label = if (m == 0L || h >= 10L) "${h}h" else "${h}h${m}m"
-                label.take(7)
+                label.take(LiveUpdateValidator.MAX_CHIP_CHARS)
             }
             else -> "${totalMin}m"
         }
     }
 
+    @Suppress("ComplexCondition", "CyclomaticComplexMethod", "LongMethod")
     internal fun evaluateEvents(
         events: List<CalendarEventItem>,
         defaultLeadMinutes: Int,
@@ -218,7 +234,7 @@ object CalendarEngine {
                     ) {
                         bestReminder = candidate
                     }
-                    nextAlarmMs = minOfNotNull(nextAlarmMs, expiresAtMs + 2_000L)
+                    nextAlarmMs = minOfNotNull(nextAlarmMs, expiresAtMs + ALARM_SLACK_MS)
                 } else if (triggerMs > nowMs) {
                     nextAlarmMs = minOfNotNull(nextAlarmMs, triggerMs)
                 }
@@ -228,10 +244,12 @@ object CalendarEngine {
         return CalendarEvalResult(activeDecision = bestReminder, nextAlarmMs = nextAlarmMs)
     }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "NestedBlockDepth")
     suspend fun syncAndPublish(context: Context, nowMs: Long = System.currentTimeMillis()) {
-        val prefs = PreferencesStore(context).fastCurrentSettings()
-        val db = AppDatabase.getInstance(context)
-        val publisher = LiveUpdatePublisher(context, db)
+        val container = LiveGlanceApp.container(context)
+        val prefs = container.preferencesStore.fastCurrentSettings()
+        val db = container.db
+        val publisher = container.publisher
 
         val upcomingEnabled = prefs.isEnabled(FeatureModule.UPCOMING)
         val travelEnabled = prefs.isEnabled(FeatureModule.TRAVEL)
@@ -425,8 +443,8 @@ object CalendarEngine {
                     body = "In progress · ends in ${minsLeft} min (${formatTime(context, event.endMs)})",
                     progress = progress,
                     segments = listOf(
-                        ProgressSegmentSpec(50, 0xFF4C5CEB.toInt()),
-                        ProgressSegmentSpec(50, 0xFF2979FF.toInt())
+                        ProgressSegmentSpec(LiveUpdateValidator.PROGRESS_HALF, 0xFF4C5CEB.toInt()),
+                        ProgressSegmentSpec(LiveUpdateValidator.PROGRESS_HALF, 0xFF2979FF.toInt())
                     )
                 ),
                 actions = actions,
@@ -470,7 +488,7 @@ object CalendarEngine {
                     template = LiveUpdateTemplate.Metric(metrics = metrics, criticalIndex = 0)
                 )
             )
-            scheduleExactAlarm(context, REQ_BEDTIME, ScheduleAlarmReceiver.ACTION_SYNC_BEDTIME, targetMs + 5_000L)
+            scheduleExactAlarm(context, REQ_BEDTIME, ScheduleAlarmReceiver.ACTION_SYNC_BEDTIME, targetMs + BEDTIME_ALARM_SLACK_MS)
         } else {
             // Cancel only local bedtime slot so mirrored Google Clock bedtime stays intact
             publisher.cancel(FeatureModule.BEDTIME.baseNotificationId)
@@ -508,7 +526,7 @@ object CalendarEngine {
         val intent = Intent(Intent.ACTION_VIEW).setData(uri).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
         return PendingIntent.getActivity(
             context,
-            (eventId.toInt() and 0xFFF) + 5000,
+            (eventId.toInt() and EVENT_REQ_MASK) + REQ_EVENT_OPEN_BASE,
             intent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -551,14 +569,14 @@ object CalendarEngine {
                         eventId = cursor.getLong(0),
                         title = cursor.getString(1).orEmpty(),
                         beginMs = cursor.getLong(2),
-                        endMs = cursor.getLong(3),
-                        location = cursor.getString(4).orEmpty(),
-                        description = cursor.getString(5).orEmpty(),
-                        allDay = cursor.getInt(6) != 0
+                        endMs = cursor.getLong(COL_END),
+                        location = cursor.getString(COL_LOCATION).orEmpty(),
+                        description = cursor.getString(COL_DESCRIPTION).orEmpty(),
+                        allDay = cursor.getInt(COL_ALL_DAY) != 0
                     )
                 }
             }
-        }
+        }.logOnFailure(TAG, "queryUpcomingEvents failed")
         if (rawEvents.isEmpty()) return emptyList()
 
         val remindersByEventId = queryRemindersForEvents(context, rawEvents.map { it.eventId }.distinct())
@@ -579,7 +597,7 @@ object CalendarEngine {
             CalendarContract.Reminders.METHOD
         )
         // Batch IN-clause queries safely (SQLite max host parameters)
-        eventIds.chunked(200).forEach { batch ->
+        eventIds.chunked(SQL_IN_BATCH_SIZE).forEach { batch ->
             val placeholders = batch.joinToString(",") { "?" }
             val selection = "${CalendarContract.Reminders.EVENT_ID} IN ($placeholders)"
             val args = batch.map { it.toString() }.toTypedArray()
@@ -603,7 +621,7 @@ object CalendarEngine {
                         }
                     }
                 }
-            }
+            }.logOnFailure(TAG, "queryReminderMinutes failed")
         }
         return result
     }
@@ -622,7 +640,7 @@ object CalendarEngine {
             } else {
                 am.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, triggerAtMs, pi)
             }
-        }
+        }.logOnFailure(TAG, "scheduleExactAlarm($action) failed")
     }
 
     fun cancelAlarm(context: Context, reqCode: Int, action: String) {

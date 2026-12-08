@@ -1,5 +1,6 @@
 package com.liveglance.app
 
+import com.liveglance.app.core.util.logOnFailure
 import android.app.ActivityOptions
 import android.app.PendingIntent
 import android.content.Intent
@@ -42,17 +43,17 @@ class NotificationRouteActivity : ComponentActivity() {
         if (!sourcePackage.isNullOrBlank()) {
             val appLaunch = runCatching {
                 packageManager.getLaunchIntentForPackage(sourcePackage)
-            }.getOrNull()
+            }.logOnFailure(TAG, "getLaunchIntentForPackage($sourcePackage) failed").getOrNull()
             if (appLaunch != null) {
                 appLaunch.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-                if (runCatching { startActivity(appLaunch) }.isSuccess) return
+                if (runCatching { startActivity(appLaunch) }.logOnFailure(TAG, "Source app launch failed").isSuccess) return
             }
         }
 
         // Tier 4: Optional system settings screen (e.g. Bluetooth settings for headless companion apps)
         if (!fallbackAction.isNullOrBlank()) {
             val settingsIntent = Intent(fallbackAction).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-            if (runCatching { startActivity(settingsIntent) }.isSuccess) return
+            if (runCatching { startActivity(settingsIntent) }.logOnFailure(TAG, "Settings fallback failed").isSuccess) return
         }
 
         // Final fallback: open Glance
@@ -62,7 +63,7 @@ class NotificationRouteActivity : ComponentActivity() {
                     addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
                 }
             )
-        }
+        }.logOnFailure(TAG, "MainActivity fallback launch failed")
     }
 
     private fun trySendPendingIntent(pendingIntent: PendingIntent?): Boolean {
@@ -75,10 +76,11 @@ class NotificationRouteActivity : ComponentActivity() {
                 .toBundle()
             pendingIntent.send(this, 0, null, null, null, null, options)
             true
-        }.getOrDefault(false)
+        }.logOnFailure(TAG, "PendingIntent deep link send failed").getOrDefault(false)
     }
 
     companion object {
+        private const val TAG = "NotificationRouteActivity"
         const val ACTION_ROUTE_DEEP_LINK = "com.liveglance.app.action.ROUTE_DEEP_LINK"
         const val EXTRA_ROUTE_KEY = "route_key"
         const val EXTRA_SOURCE_PACKAGE = "source_package"

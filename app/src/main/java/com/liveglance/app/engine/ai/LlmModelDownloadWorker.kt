@@ -8,18 +8,21 @@ import android.content.pm.ServiceInfo
 import androidx.work.CoroutineWorker
 import androidx.work.ForegroundInfo
 import androidx.work.WorkerParameters
+import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.R
+import com.liveglance.app.core.di.AppContainer
+import com.liveglance.app.core.util.GlanceLog
 import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
 /**
  * Resumable WorkManager worker for downloading large (613 MB – 2.59 GB) LiteRT-LM models
  * into [Context.getNoBackupFilesDir] with foreground execution, HTTP Range resume, and SHA-256 verification.
  */
-class LlmModelDownloadWorker(
+class LlmModelDownloadWorker@JvmOverloads constructor(
     appContext: Context,
-    params: WorkerParameters
+    params: WorkerParameters,
+    private val container: AppContainer = LiveGlanceApp.container(appContext)
 ) : CoroutineWorker(appContext, params) {
 
     override suspend fun getForegroundInfo(): ForegroundInfo {
@@ -29,13 +32,17 @@ class LlmModelDownloadWorker(
         return createForegroundInfo(name, 0L, spec?.expectedSizeBytes ?: 0L)
     }
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
+    override suspend fun doWork(): Result = withContext(container.dispatchers.io) {
         val modelId = inputData.getString(KEY_MODEL_ID) ?: return@withContext Result.failure()
         val spec = LocalLlmCatalog.findPreset(modelId) ?: return@withContext Result.failure()
+        // Only swallow the documented foreground-promotion failures (background FGS start
+        // restrictions / missing permission); CancellationException always propagates.
         try {
             setForeground(createForegroundInfo(spec.displayName, 0L, spec.expectedSizeBytes))
-        } catch (e: Exception) {
-            if (e is CancellationException) throw e
+        } catch (e: IllegalStateException) {
+            GlanceLog.w(TAG, "Could not promote model download to foreground", e)
+        } catch (e: SecurityException) {
+            GlanceLog.w(TAG, "Foreground service permission denied for model download", e)
         }
         var lastNotifUpdateMs = 0L
         try {
@@ -46,15 +53,17 @@ class LlmModelDownloadWorker(
                     val now = System.currentTimeMillis()
                     if (now - lastNotifUpdateMs >= 1_000L) {
                         lastNotifUpdateMs = now
-                        runCatching {
+                        try {
                             setForegroundAsync(createForegroundInfo(spec.displayName, downloaded, total))
+                        } catch (e: IllegalStateException) {
+                            GlanceLog.w(TAG, "Progress notification update failed", e)
                         }
                     }
                 }
             )
             when (outcome) {
                 DownloadOutcome.SUCCESS -> Result.success()
-                DownloadOutcome.RETRYABLE_ERROR -> if (runAttemptCount < 5) Result.retry() else Result.failure()
+                DownloadOutcome.RETRYABLE_ERROR -> if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
                 DownloadOutcome.PERMANENT_ERROR -> Result.failure()
             }
         } catch (ce: CancellationException) {
@@ -111,6 +120,8 @@ class LlmModelDownloadWorker(
     }
 
     companion object {
+        private const val MAX_RETRY_ATTEMPTS = 5
+        private const val TAG = "LlmModelDownloadWorker"
         const val WORK_NAME = "liveglance_llm_model_download"
         const val KEY_MODEL_ID = "model_id"
         private const val CHANNEL_ID = "llm_model_download"

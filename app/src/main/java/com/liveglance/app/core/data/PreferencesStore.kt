@@ -20,12 +20,26 @@ import kotlinx.coroutines.flow.onEach
 import java.io.IOException
 import java.util.Locale
 
+private val AQI_THRESHOLD_RANGE = 50..300
+private val FINANCE_THRESHOLD_RANGE = 0.5..25.0
+private val CALENDAR_LEAD_RANGE = 5..120
+private val HOUR_RANGE = 0..23
+private val MINUTE_RANGE = 0..59
+
 private val Context.liveGlanceDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "liveglance_prefs"
 )
 
 private val Context.liveGlanceSecretsDataStore: DataStore<Preferences> by preferencesDataStore(
     name = "liveglance_secrets"
+)
+
+/**
+ * Device-local state that must never leave the device (excluded from cloud backup and
+ * device-to-device transfer in `data_extraction_rules.xml`), e.g. last known coarse location.
+ */
+private val Context.liveGlanceLocalDataStore: DataStore<Preferences> by preferencesDataStore(
+    name = "liveglance_local"
 )
 
 @Immutable
@@ -50,19 +64,25 @@ data class AppSettings(
     fun shouldDismissOriginal(module: FeatureModule): Boolean = module in dismissOriginalModules
 }
 
+@Suppress("TooManyFunctions")
 class PreferencesStore(
     private val dataStore: DataStore<Preferences>,
     private val secretsDataStore: DataStore<Preferences>,
+    private val localDataStore: DataStore<Preferences>,
     private val cipher: SecretCipher = AndroidKeystoreCipher()
 ) {
 
     constructor(context: Context) : this(
         dataStore = context.applicationContext.liveGlanceDataStore,
-        secretsDataStore = context.applicationContext.liveGlanceSecretsDataStore
+        secretsDataStore = context.applicationContext.liveGlanceSecretsDataStore,
+        localDataStore = context.applicationContext.liveGlanceLocalDataStore
     )
 
     @Volatile
     private var cachedSettings: AppSettings? = null
+
+    @Volatile
+    private var legacyKeysMigrated = false
 
     private object Keys {
         fun moduleKey(module: FeatureModule) = booleanPreferencesKey("module_${module.key}")
@@ -92,42 +112,69 @@ class PreferencesStore(
         if (err is IOException) emit(emptyPreferences()) else throw err
     }
 
-    val settingsFlow: Flow<AppSettings> = combine(safeMainFlow, safeSecretsFlow) { prefs, secrets ->
-        mapPrefs(prefs, secrets)
+    private val safeLocalFlow: Flow<Preferences> = localDataStore.data.catch { err ->
+        if (err is IOException) emit(emptyPreferences()) else throw err
+    }
+
+    val settingsFlow: Flow<AppSettings> = combine(safeMainFlow, safeSecretsFlow, safeLocalFlow) { prefs, secrets, local ->
+        mapPrefs(prefs, secrets, local)
     }.onEach { mapped ->
         cachedSettings = mapped
-        globalFastCache = mapped
     }
 
     suspend fun currentSettings(): AppSettings {
-        migrateLegacyPlaintextSecretsIfNeeded()
+        migrateLegacyKeysIfNeeded()
         return settingsFlow.first()
     }
 
     /**
      * Zero-I/O fast path for latency-sensitive hardware callbacks (Flashlight, Bluetooth,
-     * NotificationListener). Returns the in-memory cached settings once warmed up.
+     * NotificationListener). Returns this instance's in-memory cached settings once warmed up;
+     * all callers share the single `AppContainer.preferencesStore`, so every write refreshes it.
      */
-    suspend fun fastCurrentSettings(): AppSettings = cachedSettings ?: globalFastCache ?: currentSettings()
+    suspend fun fastCurrentSettings(): AppSettings = cachedSettings ?: currentSettings()
 
-    private suspend fun migrateLegacyPlaintextSecretsIfNeeded() {
+    /**
+     * One-way migrations out of the cloud-backed `liveglance_prefs` store:
+     *  - legacy plaintext API keys → AES-GCM ciphertext in `liveglance_secrets`
+     *  - last known coarse location → non-backed-up `liveglance_local`
+     */
+    private suspend fun migrateLegacyKeysIfNeeded() {
+        if (legacyKeysMigrated) return
         val currentMain = safeMainFlow.first()
         val legacyWeather = currentMain[Keys.LEGACY_WEATHER_API_KEY].orEmpty().trim()
-        val hasLegacyFlight = currentMain.contains(Keys.LEGACY_FLIGHT_API_KEY)
-        if (legacyWeather.isEmpty() && !hasLegacyFlight && !currentMain.contains(Keys.LEGACY_WEATHER_API_KEY)) {
-            return
-        }
+        val hasLegacySecrets = currentMain.contains(Keys.LEGACY_WEATHER_API_KEY) ||
+            currentMain.contains(Keys.LEGACY_FLIGHT_API_KEY)
+        val legacyLat = currentMain[Keys.LAST_LAT]
+        val legacyLon = currentMain[Keys.LAST_LON]
+        val hasLegacyLocation = currentMain.contains(Keys.LAST_LAT) || currentMain.contains(Keys.LAST_LON)
+
         if (legacyWeather.isNotEmpty()) {
             val encrypted = cipher.encrypt(legacyWeather)
             secretsDataStore.edit { it[Keys.ENCRYPTED_WEATHER_API_KEY] = encrypted }
         }
-        dataStore.edit {
-            it.remove(Keys.LEGACY_WEATHER_API_KEY)
-            it.remove(Keys.LEGACY_FLIGHT_API_KEY)
+        if (legacyLat != null && legacyLon != null) {
+            localDataStore.edit { local ->
+                // Never clobber a fresher fix that was already written to the local store
+                if (!local.contains(Keys.LAST_LAT) || !local.contains(Keys.LAST_LON)) {
+                    local[Keys.LAST_LAT] = legacyLat
+                    local[Keys.LAST_LON] = legacyLon
+                }
+            }
         }
+        if (hasLegacySecrets || hasLegacyLocation) {
+            dataStore.edit {
+                it.remove(Keys.LEGACY_WEATHER_API_KEY)
+                it.remove(Keys.LEGACY_FLIGHT_API_KEY)
+                it.remove(Keys.LAST_LAT)
+                it.remove(Keys.LAST_LON)
+            }
+        }
+        legacyKeysMigrated = true
     }
 
-    private fun mapPrefs(prefs: Preferences, secrets: Preferences): AppSettings {
+    @Suppress("CyclomaticComplexMethod")
+    private fun mapPrefs(prefs: Preferences, secrets: Preferences, local: Preferences): AppSettings {
         val enabled = FeatureModule.entries.filterTo(mutableSetOf()) { module ->
             prefs[Keys.moduleKey(module)] ?: false
         }
@@ -151,8 +198,8 @@ class PreferencesStore(
             localBedtimeHour = prefs[Keys.LOCAL_BEDTIME_HOUR] ?: 23,
             localBedtimeMinute = prefs[Keys.LOCAL_BEDTIME_MINUTE] ?: 0,
             weatherApiKey = decryptedWeather,
-            lastLat = prefs[Keys.LAST_LAT],
-            lastLon = prefs[Keys.LAST_LON],
+            lastLat = local[Keys.LAST_LAT] ?: prefs[Keys.LAST_LAT],
+            lastLon = local[Keys.LAST_LON] ?: prefs[Keys.LAST_LON],
             selectedLlmModelId = prefs[Keys.SELECTED_LLM_MODEL_ID] ?: "",
             llmBackendPreference = prefs[Keys.LLM_BACKEND_PREF] ?: "AUTO"
         )
@@ -160,11 +207,7 @@ class PreferencesStore(
 
     private suspend fun editAndCache(transform: (MutablePreferences) -> Unit) {
         val updatedMain = dataStore.edit(transform)
-        val currentSecrets = safeSecretsFlow.first()
-        mapPrefs(updatedMain, currentSecrets).also {
-            cachedSettings = it
-            globalFastCache = it
-        }
+        cachedSettings = mapPrefs(updatedMain, safeSecretsFlow.first(), safeLocalFlow.first())
     }
 
     suspend fun setModuleEnabled(module: FeatureModule, enabled: Boolean) {
@@ -180,7 +223,7 @@ class PreferencesStore(
     }
 
     suspend fun setAqiThreshold(threshold: Int) {
-        editAndCache { it[Keys.AQI_THRESHOLD] = threshold.coerceIn(50, 300) }
+        editAndCache { it[Keys.AQI_THRESHOLD] = threshold.coerceIn(AQI_THRESHOLD_RANGE) }
     }
 
     suspend fun setAqiAlerting(active: Boolean) {
@@ -188,18 +231,18 @@ class PreferencesStore(
     }
 
     suspend fun setFinanceThreshold(percent: Double) {
-        editAndCache { it[Keys.FINANCE_THRESHOLD] = percent.coerceIn(0.5, 25.0) }
+        editAndCache { it[Keys.FINANCE_THRESHOLD] = percent.coerceIn(FINANCE_THRESHOLD_RANGE) }
     }
 
     suspend fun setCalendarLeadMinutes(minutes: Int) {
-        editAndCache { it[Keys.CALENDAR_LEAD_MINUTES] = minutes.coerceIn(5, 120) }
+        editAndCache { it[Keys.CALENDAR_LEAD_MINUTES] = minutes.coerceIn(CALENDAR_LEAD_RANGE) }
     }
 
     suspend fun setLocalBedtime(enabled: Boolean, hour: Int, minute: Int) {
         editAndCache {
             it[Keys.LOCAL_BEDTIME_ENABLED] = enabled
-            it[Keys.LOCAL_BEDTIME_HOUR] = hour.coerceIn(0, 23)
-            it[Keys.LOCAL_BEDTIME_MINUTE] = minute.coerceIn(0, 59)
+            it[Keys.LOCAL_BEDTIME_HOUR] = hour.coerceIn(HOUR_RANGE)
+            it[Keys.LOCAL_BEDTIME_MINUTE] = minute.coerceIn(MINUTE_RANGE)
         }
     }
 
@@ -215,17 +258,16 @@ class PreferencesStore(
         val updatedMain = dataStore.edit {
             it.remove(Keys.LEGACY_WEATHER_API_KEY)
         }
-        mapPrefs(updatedMain, updatedSecrets).also {
-            cachedSettings = it
-            globalFastCache = it
-        }
+        cachedSettings = mapPrefs(updatedMain, updatedSecrets, safeLocalFlow.first())
     }
 
+    /** Persists the last coarse fix exclusively to the non-backed-up local store. */
     suspend fun saveLastLocation(lat: Double, lon: Double) {
-        editAndCache {
+        val updatedLocal = localDataStore.edit {
             it[Keys.LAST_LAT] = lat
             it[Keys.LAST_LON] = lon
         }
+        cachedSettings = mapPrefs(safeMainFlow.first(), safeSecretsFlow.first(), updatedLocal)
     }
 
     suspend fun setSelectedLlmModelId(modelId: String) {
@@ -234,14 +276,5 @@ class PreferencesStore(
 
     suspend fun setLlmBackendPreference(backend: String) {
         editAndCache { it[Keys.LLM_BACKEND_PREF] = backend.uppercase(Locale.ROOT) }
-    }
-
-    companion object {
-        @Volatile
-        private var globalFastCache: AppSettings? = null
-
-        internal fun clearCacheForTests() {
-            globalFastCache = null
-        }
     }
 }

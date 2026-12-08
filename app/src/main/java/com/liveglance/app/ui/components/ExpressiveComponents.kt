@@ -1,5 +1,6 @@
 package com.liveglance.app.ui.components
 
+import androidx.annotation.StringRes
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateDpAsState
@@ -34,12 +35,9 @@ import androidx.compose.foundation.text.input.TextFieldLineLimits
 import androidx.compose.foundation.text.input.rememberTextFieldState
 import androidx.compose.foundation.text.input.setTextAndPlaceCursorAtEnd
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.outlined.ReceiptLong
 import androidx.compose.material.icons.automirrored.rounded.ArrowForward
-import androidx.compose.material.icons.automirrored.rounded.ReceiptLong
 import androidx.compose.material.icons.outlined.Home
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Home
@@ -76,6 +74,8 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalSoftwareKeyboardController
+import androidx.compose.ui.res.pluralStringResource
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -85,6 +85,7 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import com.liveglance.app.R
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.liveupdate.SystemReadiness
 import com.liveglance.app.ui.theme.glanceCardBackground
@@ -296,15 +297,15 @@ fun LiveGlanceHeroCard(
 
     val ready = readiness.postNotificationsGranted && readiness.promotedLiveUpdatesAllowed
     val pillText = when {
-        !readiness.postNotificationsGranted -> "Grant notifications"
-        !readiness.promotedLiveUpdatesAllowed -> "Enable Live Updates"
-        activeLiveCount > 0 -> "$activeLiveCount live · $enabledModuleCount active"
-        else -> "Ready · $enabledModuleCount of ${FeatureModule.entries.size} enabled"
+        !readiness.postNotificationsGranted -> stringResource(R.string.hero_grant_notifications)
+        !readiness.promotedLiveUpdatesAllowed -> stringResource(R.string.hero_enable_live_updates)
+        activeLiveCount > 0 -> pluralStringResource(R.plurals.hero_live_active, activeLiveCount, activeLiveCount, enabledModuleCount)
+        else -> pluralStringResource(R.plurals.hero_ready, enabledModuleCount, enabledModuleCount, FeatureModule.entries.size)
     }
     val helperCaption = when {
-        !ready -> "Tap pill to enable promoted Live Updates in Settings"
-        readiness.advancedProtectionEnabled -> "Advanced Protection active · 100% compatible"
-        else -> "Live status chips & expanded lock screen cards"
+        !ready -> stringResource(R.string.hero_caption_setup)
+        readiness.advancedProtectionEnabled -> stringResource(R.string.hero_caption_aapm)
+        else -> stringResource(R.string.hero_caption_ready)
     }
 
     Surface(
@@ -463,7 +464,7 @@ fun LiveGlanceHeroCard(
                     horizontalArrangement = Arrangement.spacedBy(6.dp)
                 ) {
                     Icon(
-                        imageVector = Icons.Rounded.AutoAwesome,
+                        imageVector = GlanceIcons.AutoAwesome,
                         contentDescription = null,
                         modifier = Modifier.size(16.dp)
                     )
@@ -492,13 +493,13 @@ private fun topOffset(base: Float, delta: Float): Float = base + delta
 
 enum class MainTab(
     val route: String,
-    val label: String,
+    @param:StringRes val labelRes: Int,
     val selectedIcon: ImageVector,
     val unselectedIcon: ImageVector
 ) {
-    HOME("home", "Home", Icons.Rounded.Home, Icons.Outlined.Home),
-    ACTIVITY("activity", "Activity", Icons.AutoMirrored.Rounded.ReceiptLong, Icons.AutoMirrored.Outlined.ReceiptLong),
-    SETTINGS("settings", "Settings", Icons.Rounded.Settings, Icons.Outlined.Settings)
+    HOME("home", R.string.tab_home, Icons.Rounded.Home, Icons.Outlined.Home),
+    ACTIVITY("activity", R.string.tab_activity, GlanceIcons.ReceiptLong, GlanceIcons.ReceiptLongOutlined),
+    SETTINGS("settings", R.string.tab_settings, Icons.Rounded.Settings, Icons.Outlined.Settings)
 }
 
 @OptIn(ExperimentalMaterial3ExpressiveApi::class)
@@ -566,7 +567,7 @@ fun FloatingExpressiveNavDock(
                     ) {
                         Icon(
                             imageVector = if (isSelected) tab.selectedIcon else tab.unselectedIcon,
-                            contentDescription = tab.label,
+                            contentDescription = stringResource(tab.labelRes),
                             tint = contentTint,
                             modifier = Modifier.size(20.dp)
                         )
@@ -580,7 +581,7 @@ fun FloatingExpressiveNavDock(
                             Row {
                                 Spacer(Modifier.width(8.dp))
                                 Text(
-                                    text = tab.label,
+                                    text = stringResource(tab.labelRes),
                                     style = MaterialTheme.typography.labelLarge,
                                     fontWeight = FontWeight.SemiBold,
                                     color = contentTint
@@ -605,8 +606,8 @@ fun FloatingExpressiveNavDock(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
-                    imageVector = Icons.Rounded.AutoAwesome,
-                    contentDescription = "Quick actions",
+                    imageVector = GlanceIcons.AutoAwesome,
+                    contentDescription = stringResource(R.string.quick_actions_title),
                     modifier = Modifier.size(24.dp)
                 )
             }
@@ -787,7 +788,7 @@ fun ExpressiveSearchBar(
                 ) {
                     Icon(
                         imageVector = Icons.Rounded.Close,
-                        contentDescription = "Clear search",
+                        contentDescription = stringResource(R.string.action_clear_search),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant,
                         modifier = Modifier.size(18.dp)
                     )
@@ -830,7 +831,7 @@ fun ExpressiveSearchBar(
                             Box(contentAlignment = Alignment.Center) {
                                 Icon(
                                     imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                                    contentDescription = "Search",
+                                    contentDescription = stringResource(R.string.action_search),
                                     modifier = Modifier.size(18.dp)
                                 )
                             }

@@ -1,5 +1,7 @@
 package com.liveglance.app.engine.listener
 
+import com.liveglance.app.core.util.GlanceLog
+import com.liveglance.app.LiveGlanceApp
 import android.app.AlarmManager
 import android.app.Notification
 import android.os.Build
@@ -7,11 +9,8 @@ import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import android.text.format.DateFormat
-import android.util.Log
-import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.AppSettings
 import com.liveglance.app.core.data.FeatureModule
-import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.liveupdate.LiveMetricItem
 import com.liveglance.app.core.liveupdate.LiveMetricValue
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
@@ -40,7 +39,7 @@ import java.util.concurrent.ConcurrentHashMap
 class LiveGlanceNotificationListener : NotificationListenerService() {
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.e(TAG, "Uncaught listener coroutine exception", throwable)
+        GlanceLog.e(TAG, "Uncaught listener coroutine exception", throwable)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val recentFingerprints = ConcurrentHashMap<String, Long>()
@@ -64,10 +63,10 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         observerJob?.cancel()
         observerJob = scope.launch {
             launch {
-                PreferencesStore(applicationContext).settingsFlow.collect { cachedSettings = it }
+                LiveGlanceApp.container(applicationContext).preferencesStore.settingsFlow.collect { cachedSettings = it }
             }
             launch {
-                AppDatabase.getInstance(applicationContext).watchedAppDao().observeAll().collect { list ->
+                LiveGlanceApp.container(applicationContext).db.watchedAppDao().observeAll().collect { list ->
                     cachedWatchedPackages = list.map { it.packageName }.toSet()
                 }
             }
@@ -92,10 +91,10 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
 
     private fun isRecentDuplicate(packageName: String, title: String, body: String): Boolean {
         val now = System.currentTimeMillis()
-        recentFingerprints.entries.removeIf { now - it.value > 30_000L }
+        recentFingerprints.entries.removeIf { now - it.value > DEDUP_WINDOW_MS }
         val key = "$packageName|${title.trim()}|${body.trim()}"
         val prev = recentFingerprints.put(key, now)
-        return prev != null && (now - prev) < 30_000L
+        return prev != null && (now - prev) < DEDUP_WINDOW_MS
     }
 
     override fun onNotificationPosted(sbn: StatusBarNotification) {
@@ -106,6 +105,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         handleNotificationPosted(sbn, rankingMap)
     }
 
+    @Suppress("CyclomaticComplexMethod", "LongMethod", "ReturnCount")
     private fun handleNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
         if (sbn.packageName == packageName) return
 
@@ -170,9 +170,9 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         val isOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0
 
         scope.launch {
-            val prefs = PreferencesStore(applicationContext).fastCurrentSettings()
-            val db = AppDatabase.getInstance(applicationContext)
-            val publisher = LiveUpdatePublisher(applicationContext, db)
+            val prefs = LiveGlanceApp.container(applicationContext).preferencesStore.fastCurrentSettings()
+            val db = LiveGlanceApp.container(applicationContext).db
+            val publisher = LiveGlanceApp.container(applicationContext).publisher
 
             // 1. Watched user-selected apps (#11 Food, #12 Package, #16 Airline) — supports multi-category apps
             val watchedEntries = db.watchedAppDao().findByPackage(sbn.packageName)
@@ -494,6 +494,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             pkg.contains("buds", ignoreCase = true)
 
     companion object {
+        private const val DEDUP_WINDOW_MS = 30_000L
         private const val TAG = "LiveGlanceNotifListener"
     }
 }

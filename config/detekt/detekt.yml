@@ -1,0 +1,51 @@
+# Detekt 2.x configuration for LiveGlance (Jetpack Compose + Android).
+# Builds upon the default config; only Compose/Android-specific deviations are listed here.
+# Policy: zero findings, no baseline file. Fix code first; relax a rule only with a reason.
+
+naming:
+  FunctionNaming:
+    # @Composable functions are PascalCase by convention
+    ignoreAnnotated: ['Composable']
+  TopLevelPropertyNaming:
+    constantPattern: '[A-Z][_A-Z0-9]*'
+  MatchingDeclarationName:
+    active: false
+
+complexity:
+  LongParameterList:
+    # Stateless Compose screens hoist every state value & event lambda as parameters
+    ignoreAnnotated: ['Composable']
+    allowedFunctionParameters: 8
+    allowedConstructorParameters: 10
+  LongMethod:
+    ignoreAnnotated: ['Composable']
+    excludes: ['**/test/**', '**/androidTest/**']
+  CyclomaticComplexMethod:
+    ignoreAnnotated: ['Composable']
+  TooManyFunctions:
+    ignoreAnnotatedFunctions: ['Composable', 'Preview']
+    ignorePrivate: true
+    ignoreOverridden: true
+
+style:
+  MagicNumber:
+    # Compose layout dp/sp values, colors and test fixtures are self-describing
+    ignorePropertyDeclaration: true
+    ignoreCompanionObjectPropertyDeclaration: true
+    ignoreAnnotated: ['Composable', 'Preview']
+    ignoreEnums: true
+    ignoreRanges: true
+    # Time-unit conversions and percentages read naturally as literals
+    ignoreNumbers: ['-1', '0', '1', '2', '10', '24', '60', '100', '1000', '1_000L', '60_000L', '1024']
+    excludes: ['**/test/**', '**/androidTest/**', '**/ui/theme/**', '**/ui/components/GlanceIcons.kt']
+  UnusedPrivateFunction:
+    ignoreAnnotated: ['Preview']
+  ReturnCount:
+    max: 4
+    excludeGuardClauses: true
+  MaxLineLength:
+    maxLineLength: 160
+    excludeCommentStatements: true
+    excludes: ['**/test/**', '**/androidTest/**']
+  StringShouldBeRawString:
+    excludes: ['**/test/**', '**/androidTest/**']

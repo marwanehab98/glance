@@ -1,5 +1,7 @@
 package com.liveglance.app.engine.device
 
+import com.liveglance.app.core.util.GlanceLog
+import com.liveglance.app.LiveGlanceApp
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.PendingIntent
@@ -10,13 +12,10 @@ import android.content.Intent
 import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.provider.Settings
-import android.util.Log
 import androidx.core.content.ContextCompat
 import com.liveglance.app.core.data.FeatureModule
-import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.liveupdate.LiveMetricItem
 import com.liveglance.app.core.liveupdate.LiveMetricValue
-import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -39,7 +38,7 @@ object BluetoothMonitor {
     private const val CONNECT_POPUP_DURATION_MS = 45_000L
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.e(TAG, "Uncaught BluetoothMonitor coroutine exception", throwable)
+        GlanceLog.e(TAG, "Uncaught BluetoothMonitor coroutine exception", throwable)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val connectionGeneration = AtomicLong(0L)
@@ -117,7 +116,7 @@ object BluetoothMonitor {
                     autoDismissAfterMs = null
                 )
             } else {
-                LiveUpdatePublisher(appContext).cancelModule(FeatureModule.CONNECTED_DEVICES)
+                LiveGlanceApp.container(appContext).publisher.cancelModule(FeatureModule.CONNECTED_DEVICES)
             }
             return
         }
@@ -151,7 +150,7 @@ object BluetoothMonitor {
         overrideName: String? = null
     ) {
         val expectedGen = connectionGeneration.incrementAndGet()
-        val settings = PreferencesStore(appContext).fastCurrentSettings()
+        val settings = LiveGlanceApp.container(appContext).preferencesStore.fastCurrentSettings()
         if (!settings.isEnabled(FeatureModule.CONNECTED_DEVICES)) return
         if (connectionGeneration.get() != expectedGen) return
 
@@ -181,7 +180,7 @@ object BluetoothMonitor {
             autoDismissAfterMs = if (isLow) null else CONNECT_POPUP_DURATION_MS
         )
         if (posted && connectionGeneration.get() != expectedGen) {
-            LiveUpdatePublisher(appContext).cancelModule(FeatureModule.CONNECTED_DEVICES)
+            LiveGlanceApp.container(appContext).publisher.cancelModule(FeatureModule.CONNECTED_DEVICES)
         }
     }
 
@@ -247,7 +246,7 @@ object BluetoothMonitor {
             else -> LiveUpdateTemplate.Standard("Connected via Bluetooth")
         }
 
-        val publisher = LiveUpdatePublisher(context)
+        val publisher = LiveGlanceApp.container(context).publisher
         val result = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.CONNECTED_DEVICES,

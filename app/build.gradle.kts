@@ -5,6 +5,8 @@ plugins {
     alias(libs.plugins.kotlin.compose)
     alias(libs.plugins.kotlin.serialization)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.baselineprofile)
+    alias(libs.plugins.detekt)
 }
 
 android {
@@ -19,8 +21,8 @@ android {
         applicationId = "com.liveglance.app"
         minSdk = 36
         targetSdk = 37
-        versionCode = 24
-        versionName = "1.6.2"
+        versionCode = 25
+        versionName = "1.7.0"
 
         ndk {
             abiFilters += "arm64-v8a"
@@ -85,19 +87,20 @@ android {
         buildConfig = true
     }
 
+    // Store native libs and dex uncompressed + page-aligned (AGP default) so they are mmapped
+    // directly from the APK at cold start instead of being extracted/decompressed on install.
     packaging {
         jniLibs {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
         }
         dex {
-            useLegacyPackaging = true
+            useLegacyPackaging = false
         }
     }
 
     testOptions {
         unitTests {
             isIncludeAndroidResources = true
-            isReturnDefaultValues = true
         }
     }
 
@@ -112,6 +115,20 @@ android {
             "ChromeOsAbiSupport"
         )
     }
+}
+
+detekt {
+    buildUponDefaultConfig = true
+    allRules = false
+    parallel = true
+    config.setFrom(rootProject.file("config/detekt/detekt.yml"))
+    source.setFrom("src/main/java", "src/test/java")
+}
+
+baselineProfile {
+    // Device/emulator-only: refresh via `./gradlew :app:generateReleaseBaselineProfile`.
+    // Headless/CI release builds ship the curated src/main/baseline-prof.txt instead.
+    automaticGenerationDuringBuild = false
 }
 
 composeCompiler {
@@ -137,13 +154,16 @@ dependencies {
     implementation(libs.androidx.compose.ui.graphics)
     implementation(libs.androidx.compose.ui.tooling.preview)
     implementation(libs.androidx.compose.material3)
-    implementation(libs.androidx.compose.material.icons.extended)
+    implementation(libs.androidx.compose.material.icons.core)
     debugImplementation(libs.androidx.compose.ui.tooling)
     debugImplementation(libs.androidx.compose.ui.test.manifest)
 
     implementation(libs.androidx.room.runtime)
     implementation(libs.androidx.room.ktx)
     ksp(libs.androidx.room.compiler)
+
+    implementation(libs.androidx.profileinstaller)
+    baselineProfile(project(":baselineprofile"))
 
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.datastore.preferences)

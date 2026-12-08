@@ -1,5 +1,7 @@
 package com.liveglance.app.engine.device
 
+import com.liveglance.app.core.util.GlanceLog
+import com.liveglance.app.LiveGlanceApp
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
@@ -7,16 +9,13 @@ import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
 import android.os.Handler
 import android.os.HandlerThread
-import android.util.Log
 import androidx.compose.runtime.Immutable
 import com.liveglance.app.FlashlightSliderActivity
 import com.liveglance.app.core.data.FeatureModule
-import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.liveupdate.LiveMetricItem
 import com.liveglance.app.core.liveupdate.LiveMetricValue
 import com.liveglance.app.core.liveupdate.LiveUpdateAction
 import com.liveglance.app.core.liveupdate.LiveUpdateActionReceiver
-import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
 import kotlinx.coroutines.CoroutineExceptionHandler
@@ -68,13 +67,15 @@ data class TorchState(
     }
 }
 
+@Suppress("TooManyFunctions")
 object FlashlightController {
+    private const val TORCH_SETTLE_DELAY_MS = 180L
     private const val TAG = "FlashlightController"
     private data class CameraTorchSpec(val maxLevel: Int, val defaultLevel: Int)
     private data class StrengthCommand(val appContext: Context, val level: Int, val immediate: Boolean)
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.e(TAG, "Uncaught FlashlightController coroutine exception", throwable)
+        GlanceLog.e(TAG, "Uncaught FlashlightController coroutine exception", throwable)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private val stateGeneration = AtomicLong(0L)
@@ -132,7 +133,7 @@ object FlashlightController {
                         pendingPublishJob?.cancel()
                         val state = readTorchState(cm, cameraId, isOn = false)
                         _torchState.value = state
-                        LiveUpdatePublisher(appContext).cancelModuleAsync(FeatureModule.FLASHLIGHT)
+                        LiveGlanceApp.container(appContext).publisher.cancelModuleAsync(FeatureModule.FLASHLIGHT)
                     }
                 }
             }
@@ -247,7 +248,7 @@ object FlashlightController {
             pendingPublishJob?.cancel()
             cm.setTorchMode(camId, false)
             _torchState.value = readTorchState(cm, camId, isOn = false)
-            LiveUpdatePublisher(appContext).cancelModuleAsync(FeatureModule.FLASHLIGHT)
+            LiveGlanceApp.container(appContext).publisher.cancelModuleAsync(FeatureModule.FLASHLIGHT)
             true
         }.getOrDefault(false)
     }
@@ -349,16 +350,17 @@ object FlashlightController {
         pendingPublishJob?.cancel()
         pendingPublishJob = scope.launch {
             if (!immediate) {
-                delay(180L)
+                delay(TORCH_SETTLE_DELAY_MS)
             }
             if (stateGeneration.get() != expectedGen || activeCameraId == null) return@launch
-            val settings = PreferencesStore(appContext).fastCurrentSettings()
+            val settings = LiveGlanceApp.container(appContext).preferencesStore.fastCurrentSettings()
             if (!settings.isEnabled(FeatureModule.FLASHLIGHT)) return@launch
             if (stateGeneration.get() != expectedGen || activeCameraId == null) return@launch
             publishTorchLiveUpdate(appContext, cameraId, startedAtMs, expectedGen)
         }
     }
 
+    @Suppress("LongMethod")
     suspend fun publishTorchLiveUpdate(
         context: Context,
         cameraId: String?,
@@ -366,7 +368,7 @@ object FlashlightController {
         expectedGen: Long = stateGeneration.get()
     ) {
         if (stateGeneration.get() != expectedGen || activeCameraId == null) return
-        val publisher = LiveUpdatePublisher(context)
+        val publisher = LiveGlanceApp.container(context).publisher
         val (hasStrength, strengthPct) = supportsStrengthControl(context, cameraId)
 
         val turnOffPi = PendingIntent.getBroadcast(

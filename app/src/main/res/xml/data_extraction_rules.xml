@@ -4,9 +4,11 @@
         <exclude domain="database" path="liveglance.db" />
         <exclude domain="file" path="llm_models" />
         <exclude domain="file" path="datastore/liveglance_secrets.preferences_pb" />
+        <exclude domain="file" path="datastore/liveglance_local.preferences_pb" />
     </cloud-backup>
     <device-transfer>
         <exclude domain="file" path="llm_models" />
         <exclude domain="file" path="datastore/liveglance_secrets.preferences_pb" />
+        <exclude domain="file" path="datastore/liveglance_local.preferences_pb" />
     </device-transfer>
 </data-extraction-rules>

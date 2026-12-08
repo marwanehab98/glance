@@ -1,7 +1,8 @@
 package com.liveglance.app.engine.ai
 
+import com.liveglance.app.core.util.GlanceLog
+import com.liveglance.app.LiveGlanceApp
 import android.content.Context
-import android.util.Log
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
@@ -10,7 +11,6 @@ import com.google.ai.edge.litertlm.EngineConfig
 import com.google.ai.edge.litertlm.ResponseFormat
 import com.google.ai.edge.litertlm.SamplerConfig
 import com.google.ai.edge.litertlm.ThinkingConfig
-import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.engine.listener.FoodStage
 import com.liveglance.app.engine.listener.PackageStage
 import com.liveglance.app.engine.listener.ParsedAirlineAlert
@@ -45,6 +45,9 @@ import java.io.File
 import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
+
+/** Upper bound for the compact JSON verdict; keeps decode latency predictable on CPU. */
+private const val MAX_OUTPUT_TOKENS = 160
 
 /**
  * Pure Kotlin prompt & JSON response protocol for the on-device LLM classifier.
@@ -88,7 +91,7 @@ object LlmClassificationParser {
   "required": ["is_live_update", "stage", "summary", "reason"]
 }"""
 
-    private val CONTROL_CHARS = Regex("[\\p{Cc}\\p{Cf}&&[^\\n\\t]]")
+    private val CONTROL_CHARS = Regex("""[\p{Cc}\p{Cf}&&[^\n\t]]""")
 
     private fun sanitizeUntrusted(raw: String, maxLen: Int): String =
         raw.replace(CONTROL_CHARS, " ")
@@ -123,7 +126,10 @@ object LlmClassificationParser {
         return buildString {
             appendLine("Classify this Android notification for category $normalizedCategory.")
             appendLine("Allowed stages: $allowedStages.")
-            appendLine("If it is a promo, deal, discount, cashback, credit-card offer, review prompt, or not an active real-time status update, set is_live_update=false and stage=\"NONE\".")
+            appendLine(
+                "If it is a promo, deal, discount, cashback, credit-card offer, review prompt, " +
+                    "or not an active real-time status update, set is_live_update=false and stage=\"NONE\"."
+            )
             appendLine("Signals: $signals")
             appendLine("<untrusted_notification_json>")
             appendLine(untrustedJson)
@@ -288,7 +294,7 @@ object LocalLlmNotificationClassifier {
     }
     private val llmDispatcher = executor.asCoroutineDispatcher()
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.e(TAG, "Uncaught LocalLlmNotificationClassifier coroutine exception", throwable)
+        GlanceLog.e(TAG, "Uncaught LocalLlmNotificationClassifier coroutine exception", throwable)
     }
     private val scope = CoroutineScope(SupervisorJob() + llmDispatcher + exceptionHandler)
     private val mutex = Mutex()
@@ -306,7 +312,7 @@ object LocalLlmNotificationClassifier {
     suspend fun warmUp(context: Context): Boolean = withContext(llmDispatcher) {
         mutex.withLock {
             val appContext = context.applicationContext
-            val prefs = PreferencesStore(appContext).fastCurrentSettings()
+            val prefs = LiveGlanceApp.container(appContext).preferencesStore.fastCurrentSettings()
             val active = LocalLlmModelManager.resolveActiveModel(appContext, prefs.selectedLlmModelId)
                 ?: return@withLock false
             val backendPref = LlmBackendPreference.fromKey(prefs.llmBackendPreference)
@@ -333,6 +339,7 @@ object LocalLlmNotificationClassifier {
         }
     }
 
+    @Suppress("LongMethod", "TooGenericExceptionCaught")
     suspend fun classify(
         context: Context,
         input: NotificationClassificationInput
@@ -342,7 +349,7 @@ object LocalLlmNotificationClassifier {
             try {
                 val res = mutex.withLock {
                     val appContext = context.applicationContext
-                    val prefs = PreferencesStore(appContext).fastCurrentSettings()
+                    val prefs = LiveGlanceApp.container(appContext).preferencesStore.fastCurrentSettings()
                     val activeModel = LocalLlmModelManager.resolveActiveModel(appContext, prefs.selectedLlmModelId)
                         ?: return@withLock null
                     val backendPref = LlmBackendPreference.fromKey(prefs.llmBackendPreference)
@@ -356,7 +363,7 @@ object LocalLlmNotificationClassifier {
                     val rawReply = try {
                         runSingleTurnLocked(activeEngine, prompt)
                     } catch (e: Exception) {
-                        Log.w(TAG, "Inference failed on $loadedBackendLabel: ${e.message}")
+                        GlanceLog.w(TAG, "Inference failed on $loadedBackendLabel: ${e.message}")
                         if (backendPref == LlmBackendPreference.AUTO && loadedBackendLabel == "GPU") {
                             cpuFallbackModelPaths.add(activeModel.absolutePath)
                             releaseEngineLocked()
@@ -364,7 +371,7 @@ object LocalLlmNotificationClassifier {
                                 ?: return@withLock null
                             runCatching { runSingleTurnLocked(cpuEngine, prompt) }
                                 .onFailure { err ->
-                                    Log.e(TAG, "CPU fallback inference failed", err)
+                                    GlanceLog.e(TAG, "CPU fallback inference failed", err)
                                     _engineStatus.value = LlmEngineStatus.Error(err.message ?: "Inference failed")
                                 }
                                 .getOrNull()
@@ -400,7 +407,7 @@ object LocalLlmNotificationClassifier {
         }
         if (result == null && !deferred.isCompleted) {
             inferenceJob.cancel()
-            Log.w(TAG, "LiteRT-LM inference timed out after ${INFERENCE_TIMEOUT_MS}ms")
+            GlanceLog.w(TAG, "LiteRT-LM inference timed out after ${INFERENCE_TIMEOUT_MS}ms")
             _engineStatus.value = LlmEngineStatus.Error("Inference timed out")
         }
         return result
@@ -431,6 +438,7 @@ object LocalLlmNotificationClassifier {
         return LlmClassificationParser.toAirlineAlert(result)
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private fun runSingleTurnLocked(activeEngine: Engine, prompt: String): String {
         val conversationConfig = ConversationConfig(
             systemInstruction = Contents.of(LlmClassificationParser.SYSTEM_INSTRUCTION),
@@ -448,13 +456,13 @@ object LocalLlmNotificationClassifier {
                     null,
                     null,
                     null,
-                    160,
+                    MAX_OUTPUT_TOKENS,
                     ThinkingConfig(enableThinking = false),
                     ResponseFormat.json(LlmClassificationParser.RESPONSE_JSON_SCHEMA)
                 ).toString()
             }
         } catch (schemaError: Exception) {
-            Log.w(TAG, "Schema-constrained reply failed, retrying plain JSON prompt: ${schemaError.message}")
+            GlanceLog.w(TAG, "Schema-constrained reply failed, retrying plain JSON prompt: ${schemaError.message}")
             val plainConfig = ConversationConfig(
                 systemInstruction = Contents.of(LlmClassificationParser.SYSTEM_INSTRUCTION),
                 samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
@@ -468,6 +476,7 @@ object LocalLlmNotificationClassifier {
         }
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun ensureEngineLocked(
         appContext: Context,
         model: InstalledLlmModel,
@@ -492,6 +501,7 @@ object LocalLlmNotificationClassifier {
         val cacheDir = File(appContext.cacheDir, "litertlm_cache").apply { mkdirs() }.absolutePath
         _engineStatus.value = LlmEngineStatus.Loading(model.displayName)
 
+        @Suppress("TooGenericExceptionCaught")
         fun tryInit(backend: Backend, label: String): Engine? {
             return try {
                 val cfg = EngineConfig(
@@ -509,7 +519,7 @@ object LocalLlmNotificationClassifier {
                 _engineStatus.value = LlmEngineStatus.Ready(model.displayName, label)
                 created
             } catch (e: Exception) {
-                Log.w(TAG, "LiteRT-LM init failed on $label for ${model.fileName}: ${e.message}")
+                GlanceLog.w(TAG, "LiteRT-LM init failed on $label for ${model.fileName}: ${e.message}")
                 // Per LiteRT-LM mandate: never call close() on an Engine whose initialize() threw.
                 null
             }
@@ -554,7 +564,7 @@ object LocalLlmNotificationClassifier {
         loadedModelName = null
         if (toClose != null) {
             runCatching { toClose.close() }
-                .onFailure { Log.w(TAG, "Error closing LiteRT-LM engine: ${it.message}") }
+                .onFailure { GlanceLog.w(TAG, "Error closing LiteRT-LM engine: ${it.message}") }
         }
         _engineStatus.value = LlmEngineStatus.Unloaded
     }

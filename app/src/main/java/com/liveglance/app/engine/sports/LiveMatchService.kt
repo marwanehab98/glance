@@ -7,12 +7,10 @@ import android.app.Service
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.os.IBinder
-import android.util.Log
+import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.R
-import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.FeatureModule
-import com.liveglance.app.core.data.PreferencesStore
-import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
+import com.liveglance.app.core.util.GlanceLog
 import kotlinx.coroutines.CoroutineExceptionHandler
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -30,11 +28,12 @@ import kotlinx.coroutines.launch
 class LiveMatchService : Service() {
 
     private val exceptionHandler = CoroutineExceptionHandler { _, throwable ->
-        Log.e(TAG, "Uncaught LiveMatchService coroutine exception", throwable)
+        GlanceLog.e(TAG, "Uncaught LiveMatchService coroutine exception", throwable)
     }
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO + exceptionHandler)
     private var pollJob: Job? = null
 
+    @Suppress("LoopWithTooManyJumpStatements")
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         ensureChannel()
         val notif = Notification.Builder(this, CHANNEL_ID)
@@ -47,18 +46,20 @@ class LiveMatchService : Service() {
         runCatching {
             startForeground(FGS_ID, notif, ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC)
         }.onFailure {
+            GlanceLog.w(TAG, "startForeground failed; stopping LiveMatchService", it)
             stopSelf()
             return START_NOT_STICKY
         }
 
         if (pollJob?.isActive != true) {
             pollJob = scope.launch {
-                val db = AppDatabase.getInstance(applicationContext)
-                val publisher = LiveUpdatePublisher(applicationContext, db)
+                val container = LiveGlanceApp.container(applicationContext)
+                val db = container.db
+                val publisher = container.publisher
                 var idlePolls = 0
 
                 while (isActive) {
-                    val settings = PreferencesStore(applicationContext).currentSettings()
+                    val settings = container.preferencesStore.currentSettings()
                     val teams = db.sportsTeamDao().getAll()
                     if (!settings.isEnabled(FeatureModule.SPORTS) || teams.isEmpty()) break
 
@@ -68,9 +69,9 @@ class LiveMatchService : Service() {
                         idlePolls = 0
                     } else {
                         idlePolls++
-                        if (idlePolls >= 3) break
+                        if (idlePolls >= MAX_IDLE_POLLS) break
                     }
-                    delay(45_000L)
+                    delay(POLL_INTERVAL_MS)
                 }
                 stopSelf()
             }
@@ -79,7 +80,7 @@ class LiveMatchService : Service() {
     }
 
     override fun onTimeout(startId: Int, fgsType: Int) {
-        Log.w(TAG, "LiveMatchService FGS timeout reached (type=$fgsType); stopping cleanly")
+        GlanceLog.w(TAG, "LiveMatchService FGS timeout reached (type=$fgsType); stopping cleanly")
         stopSelf(startId)
     }
 
@@ -98,6 +99,8 @@ class LiveMatchService : Service() {
     }
 
     companion object {
+        private const val MAX_IDLE_POLLS = 3
+        private const val POLL_INTERVAL_MS = 45_000L
         private const val TAG = "LiveMatchService"
         private const val CHANNEL_ID = "liveglance_sports_sync"
         private const val FGS_ID = 1994

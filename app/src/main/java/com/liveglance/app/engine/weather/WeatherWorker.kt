@@ -4,26 +4,23 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.content.Context
 import android.content.pm.PackageManager
-import android.util.Log
 import androidx.core.content.ContextCompat
 import androidx.work.CoroutineWorker
 import androidx.work.WorkerParameters
 import com.google.android.gms.location.LocationServices
-import com.liveglance.app.core.data.AppDatabase
+import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.PreferencesStore
+import com.liveglance.app.core.di.AppContainer
 import com.liveglance.app.core.liveupdate.LiveMetricItem
 import com.liveglance.app.core.liveupdate.LiveMetricValue
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
+import com.liveglance.app.core.liveupdate.LiveUpdateValidator
 import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
 import com.liveglance.app.core.network.HttpClient
-import kotlinx.coroutines.CancellationException
-import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.suspendCancellableCoroutine
-import kotlinx.coroutines.withContext
-import kotlinx.coroutines.withTimeoutOrNull
+import com.liveglance.app.core.util.GlanceLog
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
@@ -31,14 +28,20 @@ import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import kotlin.coroutines.resume
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.suspendCancellableCoroutine
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 
-class WeatherWorker(
+class WeatherWorker@JvmOverloads constructor(
     appContext: Context,
-    params: WorkerParameters
+    params: WorkerParameters,
+    private val container: AppContainer = LiveGlanceApp.container(appContext)
 ) : CoroutineWorker(appContext, params) {
 
-    override suspend fun doWork(): Result = withContext(Dispatchers.IO) {
-        val prefsStore = PreferencesStore(applicationContext)
+    @Suppress("CyclomaticComplexMethod", "LongMethod")
+    override suspend fun doWork(): Result = withContext(container.dispatchers.io) {
+        val prefsStore = container.preferencesStore
         val settings = prefsStore.currentSettings()
         val anyEnvEnabled = settings.isEnabled(FeatureModule.WEATHER) ||
             settings.isEnabled(FeatureModule.AIR_QUALITY) ||
@@ -55,7 +58,7 @@ class WeatherWorker(
         val baseWeatherApiUrl = inputData.getString(KEY_WEATHERAPI_BASE_URL)
             ?: "https://api.weatherapi.com"
 
-        val publisher = LiveUpdatePublisher(applicationContext, AppDatabase.getInstance(applicationContext))
+        val publisher = container.publisher
 
         val weatherOrSevereEnabled = settings.isEnabled(FeatureModule.WEATHER) ||
             settings.isEnabled(FeatureModule.SEVERE_ALERTS)
@@ -105,7 +108,7 @@ class WeatherWorker(
                             module = FeatureModule.AIR_QUALITY,
                             dedupKey = "aqi_${LocalDate.now()}_${decision.usAqi / 25}",
                             title = "Air quality · ${decision.severityLabel}",
-                            shortChipText = "AQI ${decision.usAqi}".take(7),
+                            shortChipText = "AQI ${decision.usAqi}".take(LiveUpdateValidator.MAX_CHIP_CHARS),
                             template = LiveUpdateTemplate.Metric(
                                 metrics = listOf(
                                     LiveMetricItem("US AQI", LiveMetricValue.IntVal(decision.usAqi)),
@@ -129,12 +132,13 @@ class WeatherWorker(
         }
 
         if (anyNetworkAttempted && !anyNetworkSucceeded) {
-            return@withContext if (runAttemptCount < 3) Result.retry() else Result.failure()
+            return@withContext if (runAttemptCount < MAX_RETRY_ATTEMPTS) Result.retry() else Result.failure()
         }
 
         Result.success()
     }
 
+    @Suppress("LongMethod")
     private suspend fun handleSmartWeather(
         publisher: LiveUpdatePublisher,
         forecast: OpenMeteoForecastResponse,
@@ -149,7 +153,7 @@ class WeatherWorker(
                 publisher.cancelModule(FeatureModule.WEATHER)
             }
             is SmartWeatherDecision.RainIncoming -> {
-                val targetMs = System.currentTimeMillis() + decision.startsInMinutes * 60_000L
+                val targetMs = container.clock.millis() + decision.startsInMinutes * 60_000L
                 publisher.publish(
                     LiveUpdateRequest(
                         module = FeatureModule.WEATHER,
@@ -181,8 +185,8 @@ class WeatherWorker(
                             body = "Currently ${decision.currentTemp}${decision.unit} · Rain expected to clear in ${decision.endsInMinutes} min",
                             progress = decision.progressPercent,
                             segments = listOf(
-                                ProgressSegmentSpec(50, 0xFF2979FF.toInt()),
-                                ProgressSegmentSpec(50, 0xFF64B5F6.toInt())
+                                ProgressSegmentSpec(LiveUpdateValidator.PROGRESS_HALF, 0xFF2979FF.toInt()),
+                                ProgressSegmentSpec(LiveUpdateValidator.PROGRESS_HALF, 0xFF64B5F6.toInt())
                             )
                         )
                     )
@@ -234,7 +238,7 @@ class WeatherWorker(
                     shortChipText = alert.chipLabel,
                     smallIconRes = WeatherIconMapper.iconForSevereAlert(alert.title, code),
                     template = LiveUpdateTemplate.BigText(
-                        summary = alert.description.take(90),
+                        summary = alert.description.take(MAX_ALERT_SUMMARY_CHARS),
                         expandedText = alert.description
                     ),
                     dismissCooldownMs = 4 * 60 * 60 * 1000L
@@ -247,6 +251,7 @@ class WeatherWorker(
     }
 
     @SuppressLint("MissingPermission")
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun resolveCoordinates(
         prefsStore: PreferencesStore,
         savedLat: Double?,
@@ -277,7 +282,7 @@ class WeatherWorker(
             } catch (ce: CancellationException) {
                 throw ce
             } catch (e: Exception) {
-                Log.w(TAG, "Location lookup failed: ${e.message}")
+                GlanceLog.w(TAG, "Location lookup failed", e)
                 null
             }
 
@@ -290,6 +295,8 @@ class WeatherWorker(
     }
 
     companion object {
+        private const val MAX_RETRY_ATTEMPTS = 3
+        private const val MAX_ALERT_SUMMARY_CHARS = 90
         private const val TAG = "WeatherWorker"
         const val KEY_FORECAST_BASE_URL = "forecast_base_url"
         const val KEY_AQI_BASE_URL = "aqi_base_url"
@@ -312,7 +319,7 @@ class WeatherWorker(
                 val body = resp.body.string()
                 HttpClient.json.decodeFromString<OpenMeteoForecastResponse>(body)
             }
-        }.onFailure { Log.w(TAG, "fetchForecast failed: ${it.message}") }.getOrNull()
+        }.onFailure { logFailure("fetchForecast", it) }.getOrNull()
 
         fun fetchAirQuality(
             client: OkHttpClient,
@@ -326,7 +333,7 @@ class WeatherWorker(
                 val body = resp.body.string()
                 HttpClient.json.decodeFromString<OpenMeteoAirQualityResponse>(body)
             }
-        }.onFailure { Log.w(TAG, "fetchAirQuality failed: ${it.message}") }.getOrNull()
+        }.onFailure { logFailure("fetchAirQuality", it) }.getOrNull()
 
         fun fetchWeatherApiAlerts(
             client: OkHttpClient,
@@ -349,6 +356,11 @@ class WeatherWorker(
                 val body = resp.body.string()
                 HttpClient.json.decodeFromString<WeatherApiAlertsResponse>(body).alerts?.alert.orEmpty()
             }
-        }.onFailure { Log.w(TAG, "fetchWeatherApiAlerts failed: ${it.message}") }.getOrDefault(emptyList())
+        }.onFailure { logFailure("fetchSevereAlerts", it) }.getOrDefault(emptyList())
+
+        private fun logFailure(op: String, error: Throwable) {
+            if (error is CancellationException) throw error
+            GlanceLog.w(TAG, "$op failed", error)
+        }
     }
 }

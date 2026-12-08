@@ -1,11 +1,13 @@
 package com.liveglance.app.engine.ai
 
+import androidx.annotation.StringRes
+import com.liveglance.app.R
 import androidx.compose.runtime.Immutable
 
-enum class LlmBackendPreference(val key: String, val label: String) {
-    AUTO("AUTO", "Auto (GPU → CPU)"),
-    GPU("GPU", "GPU"),
-    CPU("CPU", "CPU");
+enum class LlmBackendPreference(val key: String, val label: String, @param:StringRes val labelRes: Int) {
+    AUTO("AUTO", "Auto (GPU → CPU)", R.string.llm_backend_auto),
+    GPU("GPU", "GPU", R.string.llm_backend_gpu),
+    CPU("CPU", "CPU", R.string.llm_backend_cpu);
 
     companion object {
         fun fromKey(key: String?): LlmBackendPreference =
@@ -36,7 +38,8 @@ object LocalLlmCatalog {
         subtitle = "Google DeepMind · Best English & Arabic accuracy",
         license = "Apache 2.0 · Free & offline",
         fileName = "gemma-4-E2B-it.litertlm",
-        downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/2e12bfd869b2962984f97a1f2a26807316d534cc/gemma-4-E2B-it.litertlm",
+        downloadUrl = "https://huggingface.co/litert-community/gemma-4-E2B-it-litert-lm/resolve/" +
+            "2e12bfd869b2962984f97a1f2a26807316d534cc/gemma-4-E2B-it.litertlm",
         expectedSizeBytes = 2_588_147_712L,
         minValidBytes = 1_800_000_000L,
         expectedSha256 = "181938105e0eefd105961417e8da75903eacda102c4fce9ce90f50b97139a63c"

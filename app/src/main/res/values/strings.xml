@@ -1,5 +1,396 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
+    <!-- ============================================================ -->
+    <!-- 1. App, Navigation & Quick Actions                           -->
+    <!-- ============================================================ -->
     <string name="app_name">Glance</string>
     <string name="notification_listener_label">Glance</string>
+    <string name="action_back">Back</string>
+    <string name="tab_home">Home</string>
+    <string name="tab_activity">Activity</string>
+    <string name="tab_settings">Settings</string>
+    <string name="action_save">Save</string>
+    <string name="action_cancel">Cancel</string>
+    <string name="action_search">Search</string>
+    <string name="action_clear_search">Clear search</string>
+    <string name="badge_live">LIVE</string>
+    <string name="badge_ok">OK</string>
+    <string name="badge_grant">Grant</string>
+    <string name="badge_safe">Safe</string>
+    <string name="ellipsis">…</string>
+    <string name="action_add">Add</string>
+    <string name="action_remove">Remove</string>
+    <string name="action_delete">Delete</string>
+    <string name="action_dismiss">Dismiss</string>
+    <string name="action_clear">Clear</string>
+    <string name="badge_added">Added</string>
+    <string name="badge_ready">Ready</string>
+    <string name="badge_setup">Setup</string>
+    <string name="badge_manage">Manage</string>
+    <string name="badge_install">Install</string>
+    <string name="dot_separated_pair">%1$s · %2$s</string>
+    <string name="dot_separator">" · "</string>
+    <string name="search_failed_title">Search failed</string>
+    <string name="error_tap_to_retry">%1$s · Tap to retry</string>
+    <string name="error_network">Network error · Check your connection</string>
+    <string name="error_http">Server error (HTTP %1$d)</string>
+    <string name="quick_actions_title">Quick actions</string>
+    <string name="qa_refresh_title">Refresh active modules now</string>
+    <string name="qa_refresh_subtitle">Sync Weather, Sports, Finance &amp; Calendar immediately</string>
+    <string name="qa_flashlight_title">Flashlight brightness</string>
+    <string name="qa_flashlight_subtitle">Fine-grained brightness slider &amp; presets</string>
+    <string name="qa_flight_title">Track a flight</string>
+    <string name="qa_flight_subtitle">Add a manual flight Live Update</string>
+    <string name="qa_sports_title">Add sports team</string>
+    <string name="qa_sports_subtitle">Follow teams across all competitions</string>
+    <string name="qa_finance_title">Add finance ticker</string>
+    <string name="qa_finance_subtitle">Watch stocks, ETFs, crypto &amp; gold</string>
+    <string name="qa_test_title">Send test Live Update</string>
+    <string name="qa_test_subtitle">Verify status bar chip &amp; lock screen card on device</string>
+
+    <!-- ============================================================ -->
+    <!-- 2. Feature modules & categories                              -->
+    <!-- ============================================================ -->
+    <string name="category_environment">Environment</string>
+    <string name="category_live_tracking">Live tracking</string>
+    <string name="category_schedule_orders">Schedule &amp; orders</string>
+    <string name="category_device">Device</string>
+    <string name="module_weather_title">Weather</string>
+    <string name="module_weather_subtitle">Rain countdowns &amp; smart daily briefs</string>
+    <string name="module_weather_channel">Weather Live Updates</string>
+    <string name="module_air_quality_title">Air quality</string>
+    <string name="module_air_quality_subtitle">Alerts when local AQI crosses threshold</string>
+    <string name="module_air_quality_channel">Air Quality Live Updates</string>
+    <string name="module_severe_alerts_title">Severe weather alerts</string>
+    <string name="module_severe_alerts_subtitle">Extreme weather &amp; official warnings</string>
+    <string name="module_severe_alerts_channel">Severe Weather Alerts</string>
+    <string name="module_severe_alerts_dismiss">Dismiss mirrored Pixel Weather severe alerts</string>
+    <string name="module_sports_title">Sports</string>
+    <string name="module_sports_subtitle">Pre-game countdowns &amp; live scores</string>
+    <string name="module_sports_channel">Sports Live Updates</string>
+    <string name="module_finance_title">Finance</string>
+    <string name="module_finance_subtitle">Price move alerts &amp; market close brief</string>
+    <string name="module_finance_channel">Finance Live Updates</string>
+    <string name="module_travel_title">Travel</string>
+    <string name="module_travel_subtitle">Calendar flights, manual tracking &amp; gates</string>
+    <string name="module_travel_channel">Travel Live Updates</string>
+    <string name="module_travel_dismiss">Dismiss watched airline gate &amp; delay alerts</string>
+    <string name="module_upcoming_title">Upcoming</string>
+    <string name="module_upcoming_subtitle">Calendar countdowns, progress &amp; reminders</string>
+    <string name="module_upcoming_channel">Upcoming Events Live Updates</string>
+    <string name="module_upcoming_dismiss">Dismiss mirrored Tasks &amp; Calendar reminders</string>
+    <string name="module_food_orders_title">Food &amp; household orders</string>
+    <string name="module_food_orders_subtitle">Promote delivery &amp; pickup progress</string>
+    <string name="module_food_orders_channel">Food Order Live Updates</string>
+    <string name="module_food_orders_dismiss">Dismiss watched delivery app alerts after promotion</string>
+    <string name="module_package_delivery_title">Package delivery</string>
+    <string name="module_package_delivery_subtitle">Promote out-for-delivery &amp; parcel alerts</string>
+    <string name="module_package_delivery_channel">Package Delivery Live Updates</string>
+    <string name="module_package_delivery_dismiss">Dismiss watched courier alerts after promotion</string>
+    <string name="module_bedtime_title">Bedtime</string>
+    <string name="module_bedtime_subtitle">Upcoming bedtime countdown &amp; next alarm</string>
+    <string name="module_bedtime_channel">Bedtime Live Updates</string>
+    <string name="module_bedtime_dismiss">Dismiss Google Clock bedtime reminders</string>
+    <string name="module_connected_devices_title">Connected devices</string>
+    <string name="module_connected_devices_subtitle">Brief Bluetooth battery &amp; low-battery alert</string>
+    <string name="module_connected_devices_channel">Connected Devices Live Updates</string>
+    <string name="module_connected_devices_dismiss">Dismiss companion earbud battery alerts</string>
+    <string name="module_flashlight_title">Flashlight</string>
+    <string name="module_flashlight_subtitle">Active timer, −/+ steps &amp; brightness slider</string>
+    <string name="module_flashlight_channel">Flashlight Live Updates</string>
+
+    <!-- ============================================================ -->
+    <!-- 3. Home & hero card                                         -->
+    <!-- ============================================================ -->
+    <string name="hero_grant_notifications">Grant notifications</string>
+    <string name="hero_enable_live_updates">Enable Live Updates</string>
+    <plurals name="hero_live_active">
+        <item quantity="one">%1$d live · %2$d active</item>
+        <item quantity="other">%1$d live · %2$d active</item>
+    </plurals>
+    <plurals name="hero_ready">
+        <item quantity="one">Ready · %1$d of %2$d enabled</item>
+        <item quantity="other">Ready · %1$d of %2$d enabled</item>
+    </plurals>
+    <string name="hero_caption_setup">Tap pill to enable promoted Live Updates in Settings</string>
+    <string name="hero_caption_aapm" formatted="false">Advanced Protection active · 100% compatible</string>
+    <string name="hero_caption_ready">Live status chips &amp; expanded lock screen cards</string>
+    <string name="home_active_header">Active Live Updates</string>
+    <string name="home_sports_empty">No teams added · Tap to add</string>
+    <string name="home_finance_empty">No tickers added · Tap to add</string>
+    <string name="home_apps_empty">No apps watched · Tap to pick</string>
+    <string name="home_travel_empty">Calendar flights + manual · Tap to add</string>
+    <plurals name="home_sports_count">
+        <item quantity="one">%d team tracked</item>
+        <item quantity="other">%d teams tracked</item>
+    </plurals>
+    <plurals name="home_finance_count">
+        <item quantity="one">%d ticker watched</item>
+        <item quantity="other">%d tickers watched</item>
+    </plurals>
+    <plurals name="home_food_count">
+        <item quantity="one">%d delivery app</item>
+        <item quantity="other">%d delivery apps</item>
+    </plurals>
+    <plurals name="home_package_count">
+        <item quantity="one">%d courier/shop app</item>
+        <item quantity="other">%d courier/shop apps</item>
+    </plurals>
+    <plurals name="home_travel_count">
+        <item quantity="one">%d flight tracked</item>
+        <item quantity="other">%d flights tracked</item>
+    </plurals>
+
+    <!-- ============================================================ -->
+    <!-- 4. Activity                                                 -->
+    <!-- ============================================================ -->
+    <string name="activity_filter_all">All</string>
+    <string name="activity_filter_active">Active</string>
+    <string name="activity_log_title">Live Updates Log</string>
+    <plurals name="activity_posted_count">
+        <item quantity="one">%1$d Posted</item>
+        <item quantity="other">%1$d Posted</item>
+    </plurals>
+    <plurals name="activity_active_now">
+        <item quantity="one">%1$d active now</item>
+        <item quantity="other">%1$d active now</item>
+    </plurals>
+    <plurals name="activity_active_now_ap">
+        <item quantity="one">%1$d active now · Advanced Protection compatible</item>
+        <item quantity="other">%1$d active now · Advanced Protection compatible</item>
+    </plurals>
+    <string name="activity_promoted_on">Promoted ON</string>
+    <string name="activity_promoted_off">Promoted OFF</string>
+    <string name="activity_test_parser">Test parser</string>
+    <string name="activity_recent">Recent</string>
+    <string name="activity_empty_title">No Live Updates yet</string>
+    <string name="activity_empty_subtitle">Enable a module on Home or tap here to fire a test Live Update.</string>
+    <string name="activity_row_subtitle">%1$s · %2$s · %3$s\n%4$s</string>
+
+    <!-- ============================================================ -->
+    <!-- 5. Settings                                                 -->
+    <!-- ============================================================ -->
+    <string name="settings_section_security">Live Updates &amp; security</string>
+    <string name="settings_promoted_title">Promoted Live Updates</string>
+    <string name="settings_promoted_on">Allowed · Chips &amp; lock screen cards active</string>
+    <string name="settings_promoted_off">Tap to allow Live Updates in Android Settings</string>
+    <string name="settings_granted">Granted</string>
+    <string name="settings_notif_title">Notifications permission</string>
+    <string name="settings_notif_required">Required to post Live Updates</string>
+    <string name="settings_aapm_title">Android Advanced Protection</string>
+    <string name="settings_aapm_on" formatted="false">Enabled on device · 100% compatible (no Accessibility / cleartext)</string>
+    <string name="settings_aapm_off">Compatible · Zero Accessibility, overlay, or Dev Options used</string>
+    <string name="settings_section_module_perms">Module permissions</string>
+    <string name="settings_listener_title">Notification access (opt-in)</string>
+    <string name="settings_listener_on">Enabled · Capturing food/package/bedtime alerts</string>
+    <string name="settings_listener_off">Optional · Needed only for #11 Food, #12 Packages &amp; mirroring</string>
+    <string name="settings_calendar_title">Calendar access</string>
+    <string name="settings_calendar_on">Granted · #9 Upcoming &amp; #16 Travel</string>
+    <string name="settings_calendar_off">Tap to grant for Upcoming &amp; Flights</string>
+    <string name="settings_location_title">Coarse location</string>
+    <string name="settings_location_on">Granted · #1 Weather, #6 AQI, #7 Alerts</string>
+    <string name="settings_location_off">Tap to grant for local weather &amp; AQI</string>
+    <string name="settings_bluetooth_title">Bluetooth devices</string>
+    <string name="settings_bluetooth_on">Granted · #21 Connected devices</string>
+    <string name="settings_bluetooth_off">Tap to grant for headphone battery</string>
+    <string name="settings_alarms_title">Exact alarms</string>
+    <string name="settings_alarms_on">Allowed · Timely event &amp; bedtime triggers</string>
+    <string name="settings_alarms_off">Tap to allow exact countdown timing</string>
+    <string name="settings_section_ai">On-device AI parser</string>
+    <string name="settings_ai_title">On-device AI model (Gemma / Qwen)</string>
+    <string name="settings_ai_downloading">Downloading %1$s · %2$d%% (%3$s / %4$s)</string>
+    <string name="settings_ai_active">%1$s active · Offline Food, Package &amp; Airline AI</string>
+    <string name="settings_ai_none">Not installed · Download free offline Gemma 4 or Qwen3</string>
+    <string name="settings_section_prefs">Preferences</string>
+    <string name="settings_fahrenheit_title">Temperature in Fahrenheit (°F)</string>
+    <string name="settings_fahrenheit_on">Showing °F</string>
+    <string name="settings_fahrenheit_off">Showing °C (Celsius)</string>
+    <string name="settings_aqi_title">AQI alert threshold</string>
+    <string name="settings_aqi_subtitle">Alert when US AQI ≥ %1$d (tap to cycle 100 / 125 / 150)</string>
+    <string name="settings_finance_title">Finance move alert</string>
+    <string name="settings_finance_subtitle">Alert when a watched ticker moves ±%1$s%% (tap to cycle)</string>
+    <string name="settings_finance_badge">±%1$s%%</string>
+    <string name="settings_cal_lead_title">Calendar lead time</string>
+    <string name="settings_cal_lead_subtitle">Default %1$dm before events + each event\'s own reminders (tap to cycle)</string>
+    <string name="settings_minutes_badge">%1$dm</string>
+    <string name="settings_bedtime_title">Local bedtime schedule</string>
+    <string name="settings_bedtime_on">Scheduled %1$02d:%2$02d · Tap to change time</string>
+    <string name="settings_bedtime_off">Off · Tap to pick a bedtime or toggle on</string>
+    <string name="settings_dismiss_default">Dismiss source notification after promotion</string>
+    <string name="settings_section_api">Optional API key</string>
+    <string name="settings_api_title">WeatherAPI.com key</string>
+    <string name="settings_api_unset">Not set · Using keyless Open-Meteo</string>
+    <string name="settings_api_set">Configured (encrypted) for official CAP alerts</string>
+    <string name="settings_api_dialog_title">Optional WeatherAPI.com key</string>
+    <string name="settings_api_dialog_body">Optional free key for official global CAP weather alerts. Leave blank to use keyless Open-Meteo thresholds.</string>
+    <string name="settings_api_field">API Key</string>
+    <string name="settings_api_hide">Hide API key</string>
+    <string name="settings_api_show">Show API key</string>
+    <string name="settings_section_selftest">Self-test playground</string>
+    <string name="settings_test_metric_title">Test MetricStyle Live Update</string>
+    <string name="settings_test_metric_subtitle">Posts Android 17/18 3-metric Live Update card + chip</string>
+    <string name="settings_test_progress_title">Test ProgressStyle Live Update</string>
+    <string name="settings_test_progress_subtitle">Posts 4-stage delivery progress bar + 12m ETA chip</string>
+    <string name="settings_test_sports_title">Test Sports match Live Update</string>
+    <string name="settings_test_sports_subtitle">Posts live score card with dual ESPN team crest badge</string>
+    <string name="settings_test_chrono_title">Test Chronometer Countdown</string>
+    <string name="settings_test_chrono_subtitle">Posts live ticking 5-minute countdown chip</string>
+    <string name="settings_test_sandbox_title">On-device AI parser sandbox</string>
+    <string name="settings_test_sandbox_subtitle">Test English &amp; Arabic notifications live on Gemma 4 / Qwen3</string>
+
+    <!-- ============================================================ -->
+    <!-- 6. Flashlight sheet                                         -->
+    <!-- ============================================================ -->
+    <string name="flashlight_on_single">On · Single brightness hardware</string>
+    <string name="flashlight_off">Off</string>
+    <string name="flashlight_off_hint">Off · Slide or pick a preset to turn on</string>
+    <string name="flashlight_level">Level %1$d of %2$d</string>
+    <string name="flashlight_percent">%1$d%%</string>
+    <string name="flashlight_min_brightness">Min brightness</string>
+    <string name="flashlight_max_brightness">Max brightness</string>
+    <string name="flashlight_preset_min">Min</string>
+    <string name="flashlight_preset_max">Max</string>
+    <string name="flashlight_turn_on">Turn on flashlight</string>
+    <string name="flashlight_turn_off">Turn off flashlight</string>
+
+    <!-- ============================================================ -->
+    <!-- 7. Detail Screens                                            -->
+    <!-- ============================================================ -->
+    <!-- Sports -->
+    <string name="sports_title">Sports teams</string>
+    <string name="sports_followed_header">Followed teams (%1$d)</string>
+    <string name="sports_empty_title">No teams selected</string>
+    <string name="sports_empty_subtitle">Search any team below — soccer teams automatically follow all competitions.</string>
+    <string name="sports_all_competitions">All competitions</string>
+    <string name="sports_add_header">Add teams</string>
+    <string name="sports_search_placeholder">Search any team…</string>
+    <string name="sports_no_results_title">No teams found</string>
+    <string name="sports_no_results_subtitle">Try another team name or browse a league below.</string>
+    <string name="sports_browse_header">Browse by league</string>
+    <string name="sports_filter_placeholder">Filter %1$s…</string>
+    <string name="sports_league_error_title">Could not load %1$s</string>
+
+    <!-- Finance -->
+    <string name="finance_title">Finance watchlist</string>
+    <string name="finance_search_placeholder">Search symbol or company…</string>
+    <string name="finance_no_results_title">No tickers found</string>
+    <string name="finance_no_results_subtitle">Try a stock symbol, ETF, or crypto pair (e.g. AAPL, BTC-USD).</string>
+    <string name="finance_results_header">Search results</string>
+    <string name="finance_watched_header">Watched tickers (%1$d)</string>
+    <string name="finance_empty_title">Watchlist is empty</string>
+    <string name="finance_empty_subtitle">Search above to add stocks, ETFs, crypto, or gold.</string>
+    <string name="finance_ticker_price">%1$s · %2$.2f (%3$+.1f%%)</string>
+
+    <!-- Watched apps -->
+    <string name="watched_title_food">Food &amp; delivery apps</string>
+    <string name="watched_title_package">Package &amp; courier apps</string>
+    <string name="watched_title_airline">Airline apps</string>
+    <string name="watched_ai_ready_title">On-device AI · %1$s</string>
+    <string name="watched_ai_setup_title">Download on-device AI model</string>
+    <string name="watched_ai_ready_subtitle">Classifying notifications offline (ignores promos &amp; ads)</string>
+    <string name="watched_ai_setup_subtitle">Required to classify Food, Package &amp; Airline alerts offline</string>
+    <string name="watched_dismiss_title">Dismiss original notifications</string>
+    <string name="watched_dismiss_subtitle">Remove the source app\'s alert once Glance promotes it</string>
+    <string name="watched_filter_placeholder">Filter installed apps…</string>
+    <plurals name="watched_apps_count">
+        <item quantity="one">%d app watched</item>
+        <item quantity="other">%d apps watched</item>
+    </plurals>
+
+    <!-- Flights -->
+    <string name="flights_title">Travel &amp; flights</string>
+    <string name="flights_form_title">Track a flight manually</string>
+    <string name="flights_field_number">Flight # (MS777)</string>
+    <string name="flights_field_gate">Gate (opt)</string>
+    <string name="flights_field_from">From (CAI)</string>
+    <string name="flights_field_to">To (LHR)</string>
+    <string name="flights_field_departs">Departs in (hrs)</string>
+    <string name="flights_field_duration">Duration (hrs)</string>
+    <string name="flights_error_number">Enter a flight number</string>
+    <string name="flights_error_departure">Departure hours must be between 0 and 8760</string>
+    <string name="flights_error_duration">Duration must be between 0.25 and 24 hours</string>
+    <string name="flights_add_button">Add flight Live Update</string>
+    <string name="flights_airline_title">Watched airline apps</string>
+    <string name="flights_airline_subtitle">Pick airline apps to mirror gate &amp; delay alerts</string>
+    <string name="flights_tracked_header">Tracked flights (%1$d)</string>
+    <string name="flights_empty_title">No flights tracked</string>
+    <string name="flights_empty_subtitle">Calendar flights sync automatically or add one above.</string>
+    <string name="flights_route_title">%1$s · %2$s → %3$s</string>
+    <string name="flights_row_subtitle">%1$s, %2$s · %3$s</string>
+    <string name="flights_row_subtitle_gate">%1$s, %2$s · %3$s · Gate %4$s</string>
+
+    <!-- On-device AI model -->
+    <string name="local_ai_title">On-device AI model</string>
+    <string name="local_ai_status_ready">%1$s loaded (%2$s)</string>
+    <string name="local_ai_status_loading">Loading %1$s…</string>
+    <string name="local_ai_status_error">Engine error</string>
+    <string name="local_ai_status_on_disk">%1$s ready on disk</string>
+    <string name="local_ai_status_none">No AI model installed yet</string>
+    <string name="local_ai_sub_ready" formatted="false">Running 100% offline inside Glance · auto-unloads after 3m idle</string>
+    <string name="local_ai_sub_loading">Initializing LiteRT-LM weights off the main thread…</string>
+    <string name="local_ai_sub_on_disk">Wakes automatically for watched Food, Package &amp; Airline alerts, then unloads to save RAM</string>
+    <string name="local_ai_sub_none">Download a free Apache 2.0 model below (no login or API key needed) to replace keyword matching.</string>
+    <string name="local_ai_unload">Unload RAM</string>
+    <string name="local_ai_warm_up">Warm up</string>
+    <string name="local_ai_test_sandbox">Test sandbox</string>
+    <string name="local_ai_downloading">Downloading %1$s</string>
+    <string name="local_ai_cancel_download">Cancel download</string>
+    <string name="local_ai_download_progress">%1$s / %2$s (%3$d%%)</string>
+    <string name="local_ai_importing">Importing %1$s…</string>
+    <string name="local_ai_presets_header">Free offline models (Apache 2.0)</string>
+    <string name="local_ai_active">Active</string>
+    <string name="local_ai_delete_model">Delete model</string>
+    <string name="local_ai_download_model">Download %1$s</string>
+    <string name="local_ai_imported_header">Imported local models</string>
+    <string name="local_ai_custom_subtitle">%1$s · Custom .litertlm</string>
+    <string name="local_ai_import_title">Import local .litertlm model</string>
+    <string name="local_ai_import_subtitle">Load any LiteRT-LM file from device storage (zero permissions)</string>
+    <string name="local_ai_backend_header">Compute acceleration</string>
+    <string name="llm_backend_auto">Auto (GPU → CPU)</string>
+    <string name="llm_backend_gpu">GPU</string>
+    <string name="llm_backend_cpu">CPU</string>
+
+    <!-- On-device AI sandbox -->
+    <string name="sandbox_title">On-device AI sandbox</string>
+    <string name="sandbox_active_model">Active model · %1$s</string>
+    <string name="sandbox_no_model">No on-device AI model installed</string>
+    <string name="sandbox_status_ready">Loaded on %1$s · Ready for instant classification</string>
+    <string name="sandbox_status_loading">Loading %1$s into memory…</string>
+    <string name="sandbox_status_unloaded">Will load on first run and auto-unload when idle</string>
+    <string name="sandbox_status_install">Tap here to download Gemma 4 E2B or Qwen3 0.6B</string>
+    <string name="sandbox_preset_talabat">Talabat Promo</string>
+    <string name="sandbox_preset_arabic">Arabic Delivery</string>
+    <string name="sandbox_preset_amazon">Amazon Package</string>
+    <string name="sandbox_preset_egyptair">EgyptAir Flight</string>
+    <string name="sandbox_mode_food">Food</string>
+    <string name="sandbox_mode_package">Package</string>
+    <string name="sandbox_mode_airline">Airline</string>
+    <string name="sandbox_field_title">Notification Title</string>
+    <string name="sandbox_field_body">Notification Text (EN / AR / Franco)</string>
+    <string name="sandbox_field_channel">Channel Name (optional, e.g. Promotions / Order Updates)</string>
+    <string name="sandbox_running">Running on-device AI…</string>
+    <string name="sandbox_classify_with">Classify with %1$s</string>
+    <string name="sandbox_on_device_ai">on-device AI</string>
+    <string name="sandbox_verdict_promote">PROMOTE · Stage=%1$s</string>
+    <string name="sandbox_verdict_eta">ETA=%1$dm</string>
+    <string name="sandbox_verdict_flight">Flight=%1$s</string>
+    <string name="sandbox_verdict_gate">Gate=%1$s</string>
+    <string name="sandbox_verdict_ignored">IGNORED (Not a live update)</string>
+    <string name="sandbox_latency">%1$d ms · %2$s</string>
+    <string name="sandbox_on_device">On-device</string>
+    <string name="sandbox_fire_preview">Fire matching Live Update preview</string>
+
+    <!-- ============================================================ -->
+    <!-- 8. ViewModel snackbar / banner messages                      -->
+    <!-- ============================================================ -->
+    <string name="banner_refreshing_modules">Refreshing active modules…</string>
+    <string name="banner_test_posted">Posted %1$s · Promotable=%2$s · SystemAllowed=%3$s</string>
+    <string name="banner_test_skipped">Skipped: %1$s</string>
+    <string name="banner_model_imported">Imported %1$s</string>
+    <string name="banner_model_import_failed">Model import failed</string>
+    <string name="banner_model_removed">Removed model from storage</string>
+    <string name="banner_model_loaded">On-device AI model loaded and ready</string>
+    <string name="banner_model_load_failed">Could not load model — check downloaded file or switch to CPU</string>
+    <string name="banner_model_unloaded">Unloaded AI model from memory</string>
+    <string name="banner_model_required">Download and select Gemma 4 or Qwen3 first</string>
 </resources>

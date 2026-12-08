@@ -42,6 +42,8 @@ class NotificationIdAndListenerTest {
             .allowMainThreadQueries()
             .build()
         Shadows.shadowOf(context as Application).grantPermissions(Manifest.permission.POST_NOTIFICATIONS)
+        // The app's startup schedule sync cancels disabled modules' notifications; let it settle first
+        runBlocking { (context as LiveGlanceApp).startupSync?.join() }
     }
 
     @After

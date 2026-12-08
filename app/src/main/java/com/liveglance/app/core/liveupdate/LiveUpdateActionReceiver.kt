@@ -4,7 +4,7 @@ import android.app.NotificationManager
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import com.liveglance.app.core.data.AppDatabase
+import com.liveglance.app.LiveGlanceApp
 import com.liveglance.app.core.data.DismissedAlertEntity
 import com.liveglance.app.engine.device.FlashlightController
 
@@ -26,10 +26,11 @@ class LiveUpdateActionReceiver : BroadcastReceiver() {
                 if (notificationId >= 0) {
                     context.getSystemService(NotificationManager::class.java)
                         .cancel(notificationId)
-                    val db = AppDatabase.getInstance(context)
+                    val container = LiveGlanceApp.container(context)
+                    val db = container.db
                     db.activityLogDao().markInactiveByNotificationId(notificationId)
                     if (!dedupKey.isNullOrBlank() && cooldownMs > 0L) {
-                        val now = System.currentTimeMillis()
+                        val now = container.clock.millis()
                         db.dismissedAlertDao().upsert(
                             DismissedAlertEntity(
                                 dedupKey = dedupKey,

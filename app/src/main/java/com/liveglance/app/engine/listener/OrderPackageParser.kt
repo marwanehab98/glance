@@ -1,5 +1,6 @@
 package com.liveglance.app.engine.listener
 
+import com.liveglance.app.core.liveupdate.LiveUpdateValidator
 import java.time.LocalTime
 import java.time.ZoneId
 import java.time.ZonedDateTime
@@ -90,7 +91,7 @@ object OrderPackageParser {
 
         val etaMin = extractEtaMinutes(combined, nowMs)
         if (etaMin != null) {
-            return if (etaMin >= 60) "${etaMin / 60}h${etaMin % 60}m".take(7) else "${etaMin}m"
+            return if (etaMin >= 60) "${etaMin / 60}h${etaMin % 60}m".take(LiveUpdateValidator.MAX_CHIP_CHARS) else "${etaMin}m"
         }
 
         if (packageName == "com.google.android.apps.tasks" ||
@@ -106,6 +107,7 @@ object OrderPackageParser {
         return if (packageName == "com.google.android.calendar") "Event" else "Remind"
     }
 
+    @Suppress("CyclomaticComplexMethod", "ReturnCount")
     fun extractEtaMinutes(text: String, nowMs: Long = System.currentTimeMillis()): Int? {
         val normalized = convertArabicDigits(text)
         ETA_MINUTES_EN.find(normalized)?.groupValues?.getOrNull(1)?.toIntOrNull()?.let { mins ->

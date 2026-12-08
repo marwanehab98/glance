@@ -1,3 +1,6 @@
+// Canvas badge geometry (px offsets, radii, alpha) and match-clock minute tables.
+@file:Suppress("MagicNumber")
+
 package com.liveglance.app.engine.sports
 
 import android.graphics.Bitmap
@@ -165,6 +168,7 @@ object SportsBadgeRenderer {
         }
     }
 
+    @Suppress("CyclomaticComplexMethod")
     fun estimateMatchProgress(state: String, shortDetail: String): Int {
         if (state == "pre") return 5
         if (state == "post") return 100
@@ -194,6 +198,7 @@ object SportsBadgeRenderer {
         return if (luminance > 0.88 || luminance < 0.12) fallback else parsed
     }
 
+    @Suppress("ReturnCount")
     private fun fetchLogo(url: String, client: OkHttpClient): Bitmap? {
         if (url.isBlank() || !url.startsWith("https://")) return null
         logoCache.get(url)?.let { return it }

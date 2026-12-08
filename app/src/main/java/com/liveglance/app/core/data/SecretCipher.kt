@@ -1,10 +1,10 @@
 package com.liveglance.app.core.data
 
+import com.liveglance.app.core.util.GlanceLog
 import android.os.Build
 import android.security.keystore.KeyGenParameterSpec
 import android.security.keystore.KeyProperties
 import android.util.Base64
-import android.util.Log
 import java.security.GeneralSecurityException
 import java.security.KeyStore
 import java.security.SecureRandom
@@ -12,6 +12,8 @@ import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
+
+private const val AES_KEY_BITS = 256
 
 interface SecretCipher {
     fun encrypt(plaintext: String): String
@@ -33,7 +35,7 @@ class AndroidKeystoreCipher(
             encryptInternal(plaintext)
         } catch (e: GeneralSecurityException) {
             if (isRobolectric()) throw e
-            Log.w(TAG, "Keystore key invalidated during encrypt; regenerating key: ${e.message}")
+            GlanceLog.w(TAG, "Keystore key invalidated during encrypt; regenerating key: ${e.message}")
             deleteKeyEntry()
             encryptInternal(plaintext)
         }
@@ -67,6 +69,7 @@ class AndroidKeystoreCipher(
         }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     override fun decrypt(ciphertext: String): String? {
         if (ciphertext.isEmpty()) return ""
         if (!ciphertext.startsWith(PREFIX)) return null
@@ -80,7 +83,7 @@ class AndroidKeystoreCipher(
             cipher.init(Cipher.DECRYPT_MODE, key, GCMParameterSpec(GCM_TAG_BITS, iv))
             String(cipher.doFinal(encrypted), Charsets.UTF_8)
         } catch (e: Exception) {
-            Log.w(TAG, "Failed to decrypt stored secret: ${e.message}")
+            GlanceLog.w(TAG, "Failed to decrypt stored secret: ${e.message}")
             null
         }
     }
@@ -89,7 +92,7 @@ class AndroidKeystoreCipher(
     private fun getOrCreateSecretKey(): SecretKey {
         if (isRobolectric()) {
             return robolectricKeys.getOrPut(alias) {
-                KeyGenerator.getInstance("AES").apply { init(256) }.generateKey()
+                KeyGenerator.getInstance("AES").apply { init(AES_KEY_BITS) }.generateKey()
             }
         }
         val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
