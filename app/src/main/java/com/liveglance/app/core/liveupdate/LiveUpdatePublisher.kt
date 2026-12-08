@@ -37,7 +37,8 @@ class LiveUpdatePublisher(
         context.getSystemService(NotificationManager::class.java)
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
-    fun ensureChannels() {
+    fun ensureChannels(force: Boolean = false) {
+        if (channelsInitialized && !force) return
         FeatureModule.entries.forEach { module ->
             val importance = if (module == FeatureModule.SEVERE_ALERTS) {
                 NotificationManager.IMPORTANCE_HIGH
@@ -54,6 +55,12 @@ class LiveUpdatePublisher(
             }
             notificationManager.createNotificationChannel(channel)
         }
+        channelsInitialized = true
+    }
+
+    companion object {
+        @Volatile
+        private var channelsInitialized = false
     }
 
     fun canPostPromotedNotifications(): Boolean =

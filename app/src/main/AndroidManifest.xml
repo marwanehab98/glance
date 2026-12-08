@@ -49,6 +49,14 @@
         android:theme="@style/Theme.LiveGlance"
         android:usesCleartextTraffic="false">
 
+        <!-- Optional GPU acceleration libraries for LiteRT-LM on-device LLM -->
+        <uses-native-library
+            android:name="libvndksupport.so"
+            android:required="false" />
+        <uses-native-library
+            android:name="libOpenCL.so"
+            android:required="false" />
+
         <activity
             android:name=".MainActivity"
             android:exported="true"
@@ -66,7 +74,18 @@
             android:excludeFromRecents="true"
             android:exported="false"
             android:launchMode="singleInstance"
+            android:noHistory="true"
             android:showWhenLocked="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.LiveGlance.Transparent" />
+
+        <!-- Zero-animation transparent router forwarding promoted notification taps to original app deep links -->
+        <activity
+            android:name=".NotificationRouteActivity"
+            android:excludeFromRecents="true"
+            android:exported="false"
+            android:noHistory="true"
+            android:taskAffinity=""
             android:theme="@style/Theme.LiveGlance.Transparent" />
 
         <!-- Opt-in NotificationListenerService for #11 Food, #12 Packages & optional mirroring -->

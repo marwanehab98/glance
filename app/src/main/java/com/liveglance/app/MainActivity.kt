@@ -65,6 +65,7 @@ import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.liveupdate.SystemStatusHelper
+import com.liveglance.app.engine.ai.LlmBackendPreference
 import com.liveglance.app.ui.MainViewModel
 import com.liveglance.app.ui.components.EdgeToEdgeBottomScrim
 import com.liveglance.app.ui.components.EdgeToEdgeTopScrim
@@ -77,6 +78,7 @@ import com.liveglance.app.ui.screens.FinanceConfigScreen
 import com.liveglance.app.ui.screens.FlashlightBrightnessModalSheet
 import com.liveglance.app.ui.screens.FlightTrackerScreen
 import com.liveglance.app.ui.screens.HomeScreen
+import com.liveglance.app.ui.screens.LocalAiModelScreen
 import com.liveglance.app.ui.screens.SettingsScreen
 import com.liveglance.app.ui.screens.SportsConfigScreen
 import com.liveglance.app.ui.screens.TestParserScreen
@@ -118,6 +120,14 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
     val tickerResults by vm.tickerResults.collectAsStateWithLifecycle()
     val isSearching by vm.isSearching.collectAsStateWithLifecycle()
     val statusBanner by vm.statusBanner.collectAsStateWithLifecycle()
+    val installedLlmModels by vm.installedLlmModels.collectAsStateWithLifecycle()
+    val llmDownloadState by vm.llmDownloadState.collectAsStateWithLifecycle()
+    val llmEngineStatus by vm.llmEngineStatus.collectAsStateWithLifecycle()
+    val llmTestResult by vm.llmTestResult.collectAsStateWithLifecycle()
+    val isTestingLlm by vm.isTestingLlm.collectAsStateWithLifecycle()
+    val activeLlmModelName = remember(installedLlmModels, settings.selectedLlmModelId) {
+        installedLlmModels.firstOrNull { it.id == settings.selectedLlmModelId }?.displayName
+    }
 
     var showQuickActionsSheet by remember { mutableStateOf(false) }
     var showFlashlightSheet by remember { mutableStateOf(false) }
@@ -125,6 +135,14 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
     val permLauncher = rememberLauncherForActivityResult(
         ActivityResultContracts.RequestPermission()
     ) { vm.refreshReadiness() }
+
+    val modelFilePicker = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) {
+            vm.importLlmModel(uri)
+        }
+    }
 
     // Refresh permission readiness whenever returning from Android Settings
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -274,6 +292,9 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                             MainTab.SETTINGS -> SettingsScreen(
                                 settings = settings,
                                 readiness = readiness,
+                                activeLlmModelName = activeLlmModelName,
+                                llmDownloadState = llmDownloadState,
+                                onOpenLocalAiModel = { navController.navigate("config_local_ai") },
                                 onRequestPostNotifications = { permLauncher.launch(Manifest.permission.POST_NOTIFICATIONS) },
                                 onOpenPromotedSettings = { SystemStatusHelper.openPromotedNotificationSettings(context) },
                                 onOpenListenerSettings = { SystemStatusHelper.openNotificationListenerSettings(context) },
@@ -348,6 +369,8 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                     title = "Food & delivery apps",
                     installedApps = installedApps,
                     watchedApps = watchedApps,
+                    activeLlmModelName = activeLlmModelName,
+                    onOpenLocalAiModel = { navController.navigate("config_local_ai") },
                     dismissOriginal = settings.shouldDismissOriginal(FeatureModule.FOOD_ORDERS),
                     onToggleDismissOriginal = { vm.setDismissOriginal(FeatureModule.FOOD_ORDERS, it) },
                     onLoadInstalled = vm::loadInstalledApps,
@@ -362,6 +385,8 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                     title = "Package & courier apps",
                     installedApps = installedApps,
                     watchedApps = watchedApps,
+                    activeLlmModelName = activeLlmModelName,
+                    onOpenLocalAiModel = { navController.navigate("config_local_ai") },
                     dismissOriginal = settings.shouldDismissOriginal(FeatureModule.PACKAGE_DELIVERY),
                     onToggleDismissOriginal = { vm.setDismissOriginal(FeatureModule.PACKAGE_DELIVERY, it) },
                     onLoadInstalled = vm::loadInstalledApps,
@@ -376,6 +401,8 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                     title = "Airline apps",
                     installedApps = installedApps,
                     watchedApps = watchedApps,
+                    activeLlmModelName = activeLlmModelName,
+                    onOpenLocalAiModel = { navController.navigate("config_local_ai") },
                     dismissOriginal = settings.shouldDismissOriginal(FeatureModule.TRAVEL),
                     onToggleDismissOriginal = { vm.setDismissOriginal(FeatureModule.TRAVEL, it) },
                     onLoadInstalled = vm::loadInstalledApps,
@@ -394,8 +421,35 @@ fun LiveGlanceRoot(vm: MainViewModel = viewModel()) {
                 )
             }
 
+            composable("config_local_ai") {
+                LocalAiModelScreen(
+                    selectedModelId = settings.selectedLlmModelId,
+                    backendPreference = LlmBackendPreference.fromKey(settings.llmBackendPreference),
+                    installedModels = installedLlmModels,
+                    downloadState = llmDownloadState,
+                    engineStatus = llmEngineStatus,
+                    onRefreshInstalled = vm::refreshLlmModels,
+                    onDownloadPreset = vm::downloadLlmModel,
+                    onCancelDownload = vm::cancelLlmDownload,
+                    onImportLocalFile = { modelFilePicker.launch(arrayOf("*/*")) },
+                    onSelectModel = vm::selectLlmModel,
+                    onDeleteModel = vm::deleteLlmModel,
+                    onSelectBackend = vm::setLlmBackendPreference,
+                    onWarmUp = vm::warmUpLlm,
+                    onUnload = vm::unloadLlm,
+                    onOpenSandbox = { navController.navigate("test_parser") },
+                    onBack = { navController.popBackStack() }
+                )
+            }
+
             composable("test_parser") {
                 TestParserScreen(
+                    activeLlmModelName = activeLlmModelName,
+                    llmEngineStatus = llmEngineStatus,
+                    llmTestResult = llmTestResult,
+                    isTestingLlm = isTestingLlm,
+                    onRunLlmTest = vm::runLlmTestClassification,
+                    onOpenLocalAiModel = { navController.navigate("config_local_ai") },
                     onSendTest = vm::sendTestLiveUpdate,
                     onBack = { navController.popBackStack() }
                 )

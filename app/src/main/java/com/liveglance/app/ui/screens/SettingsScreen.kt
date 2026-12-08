@@ -51,6 +51,8 @@ import androidx.compose.ui.unit.dp
 import com.liveglance.app.core.data.AppSettings
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.liveupdate.SystemReadiness
+import com.liveglance.app.engine.ai.LlmDownloadState
+import com.liveglance.app.engine.ai.formatBytes
 import com.liveglance.app.ui.components.ExpressiveGroupedRow
 import com.liveglance.app.ui.components.ExpressiveScreenHeader
 import com.liveglance.app.ui.components.ExpressiveSectionLabel
@@ -63,6 +65,9 @@ import com.liveglance.app.ui.theme.glancePageBackground
 fun SettingsScreen(
     settings: AppSettings,
     readiness: SystemReadiness,
+    activeLlmModelName: String?,
+    llmDownloadState: LlmDownloadState,
+    onOpenLocalAiModel: () -> Unit,
     onRequestPostNotifications: () -> Unit,
     onOpenPromotedSettings: () -> Unit,
     onOpenListenerSettings: () -> Unit,
@@ -261,6 +266,39 @@ fun SettingsScreen(
             )
         }
 
+        // Group 2b: On-device AI parser (LiteRT-LM)
+        item { ExpressiveSectionLabel("On-device AI parser") }
+
+        item {
+            val aiSubtitle = when (val dl = llmDownloadState) {
+                is LlmDownloadState.Downloading -> {
+                    val pct = (dl.progressFraction * 100).toInt()
+                    "Downloading ${dl.modelName} · $pct% (${formatBytes(dl.bytesDownloaded)} / ${formatBytes(dl.totalBytes)})"
+                }
+                is LlmDownloadState.Importing -> "Importing ${dl.fileName}…"
+                is LlmDownloadState.Error -> dl.message
+                LlmDownloadState.Idle -> if (activeLlmModelName != null) {
+                    "$activeLlmModelName active · Offline Food, Package & Airline AI"
+                } else {
+                    "Not installed · Download free offline Gemma 4 or Qwen3"
+                }
+            }
+            val aiBadge = when (llmDownloadState) {
+                is LlmDownloadState.Downloading -> "${(llmDownloadState.progressFraction * 100).toInt()}%"
+                is LlmDownloadState.Importing -> "…"
+                else -> if (activeLlmModelName != null) "Ready" else "Setup"
+            }
+            ExpressiveGroupedRow(
+                position = GroupPosition.SINGLE,
+                title = "On-device AI model (Gemma / Qwen)",
+                subtitle = aiSubtitle,
+                icon = Icons.Rounded.AutoAwesome,
+                selected = activeLlmModelName != null,
+                onClick = onOpenLocalAiModel,
+                badgeText = aiBadge
+            )
+        }
+
         // Group 3: Preferences
         item { ExpressiveSectionLabel("Preferences") }
 
@@ -318,7 +356,7 @@ fun SettingsScreen(
             ExpressiveGroupedRow(
                 position = GroupPosition.MIDDLE,
                 title = "Calendar lead time",
-                subtitle = "Show countdown ${settings.calendarLeadMinutes} min before events (tap to cycle)",
+                subtitle = "Default ${settings.calendarLeadMinutes}m before events + each event's own reminders (tap to cycle)",
                 icon = Icons.Rounded.CalendarMonth,
                 onClick = {
                     val next = when (settings.calendarLeadMinutes) {
@@ -460,8 +498,8 @@ fun SettingsScreen(
         item {
             ExpressiveGroupedRow(
                 position = GroupPosition.BOTTOM,
-                title = "Notification parser sandbox",
-                subtitle = "Test English & Arabic order/package/airline rules live",
+                title = "On-device AI parser sandbox",
+                subtitle = "Test English & Arabic notifications live on Gemma 4 / Qwen3",
                 icon = Icons.Rounded.BugReport,
                 useTertiaryBadge = true,
                 onClick = onOpenTestParser,

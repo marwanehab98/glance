@@ -26,16 +26,26 @@ import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.TrendingUp
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Apps
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.BugReport
+import androidx.compose.material.icons.rounded.CheckCircle
+import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Flight
+import androidx.compose.material.icons.rounded.FolderOpen
+import androidx.compose.material.icons.rounded.Memory
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SportsSoccer
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
+import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -54,8 +64,15 @@ import com.liveglance.app.core.data.FinanceTickerEntity
 import com.liveglance.app.core.data.SportsTeamEntity
 import com.liveglance.app.core.data.TrackedFlightEntity
 import com.liveglance.app.core.data.WatchedAppEntity
+import com.liveglance.app.engine.ai.InstalledLlmModel
+import com.liveglance.app.engine.ai.LlmBackendPreference
+import com.liveglance.app.engine.ai.LlmClassificationResult
+import com.liveglance.app.engine.ai.LlmDownloadState
+import com.liveglance.app.engine.ai.LlmEngineStatus
+import com.liveglance.app.engine.ai.LocalLlmCatalog
+import com.liveglance.app.engine.ai.LocalLlmModelSpec
+import com.liveglance.app.engine.ai.formatBytes
 import com.liveglance.app.engine.finance.YahooSearchQuote
-import com.liveglance.app.engine.listener.OrderPackageParser
 import com.liveglance.app.engine.sports.EspnClient
 import com.liveglance.app.engine.sports.EspnTeam
 import com.liveglance.app.engine.sports.LeagueOption
@@ -483,6 +500,8 @@ fun WatchedAppsScreen(
     title: String,
     installedApps: List<InstalledAppInfo>,
     watchedApps: List<WatchedAppEntity>,
+    activeLlmModelName: String?,
+    onOpenLocalAiModel: () -> Unit,
     dismissOriginal: Boolean,
     onToggleDismissOriginal: (Boolean) -> Unit,
     onLoadInstalled: () -> Unit,
@@ -509,7 +528,26 @@ fun WatchedAppsScreen(
         ) {
             item {
                 ExpressiveGroupedRow(
-                    position = GroupPosition.SINGLE,
+                    position = GroupPosition.TOP,
+                    title = if (activeLlmModelName != null) {
+                        "On-device AI · $activeLlmModelName"
+                    } else {
+                        "Download on-device AI model"
+                    },
+                    subtitle = if (activeLlmModelName != null) {
+                        "Classifying notifications offline (ignores promos & ads)"
+                    } else {
+                        "Required to classify Food, Package & Airline alerts offline"
+                    },
+                    icon = Icons.Rounded.AutoAwesome,
+                    selected = activeLlmModelName != null,
+                    onClick = onOpenLocalAiModel,
+                    badgeText = if (activeLlmModelName != null) "Ready" else "Setup"
+                )
+            }
+            item {
+                ExpressiveGroupedRow(
+                    position = GroupPosition.BOTTOM,
                     title = "Dismiss original notifications",
                     subtitle = "Remove the source app's alert once Glance promotes it",
                     icon = Icons.Rounded.DeleteOutline,
@@ -699,60 +737,120 @@ fun FlightTrackerScreen(
 
 @Composable
 fun TestParserScreen(
+    activeLlmModelName: String?,
+    llmEngineStatus: LlmEngineStatus,
+    llmTestResult: LlmClassificationResult?,
+    isTestingLlm: Boolean,
+    onRunLlmTest: (category: String, appName: String, title: String, body: String, channelName: String, hasBigPicture: Boolean) -> Unit,
+    onOpenLocalAiModel: () -> Unit,
     onSendTest: (String) -> Unit,
     onBack: () -> Unit
 ) {
-    var sampleTitle by remember { mutableStateOf("Talabat Order") }
-    var sampleBody by remember { mutableStateOf("Your courier is on the way! Arriving in 14 mins.") }
+    var sampleApp by remember { mutableStateOf("talabat") }
+    var sampleTitle by remember { mutableStateOf("talabat") }
+    var sampleBody by remember {
+        mutableStateOf(
+            "Get EGP 300 off when you pay with your Banque Misr credit card on talabat Mart, delivered to your door in just 15 minutes."
+        )
+    }
+    var sampleChannel by remember { mutableStateOf("") }
     var mode by remember { mutableStateOf("FOOD") }
 
-    val parsedPreview = remember(sampleTitle, sampleBody, mode) {
-        when (mode) {
-            "FOOD" -> OrderPackageParser.parseFoodOrder(sampleTitle, sampleBody)?.let {
-                "Matched FOOD · Stage=${it.stage.label} (${it.stage.progress}%) · ETA=${it.etaMinutes ?: "none"} min"
-            } ?: "No food order stage matched."
-            "PACKAGE" -> OrderPackageParser.parsePackageUpdate(sampleTitle, sampleBody)?.let {
-                "Matched PACKAGE · Stage=${it.stage.label} (${it.stage.progress}%) · Chip=${it.stage.chip}"
-            } ?: "No package status matched."
-            else -> OrderPackageParser.parseAirlineAlert(sampleTitle, sampleBody)?.let {
-                "Matched AIRLINE · Flight=${it.flightNumber ?: "-"} · Gate=${it.gate ?: "-"} · Status=${it.status}"
-            } ?: "No airline alert matched."
-        }
-    }
-
-    PredictiveBackDetailScaffold(title = "Test parser", onBack = onBack) { contentPadding ->
+    PredictiveBackDetailScaffold(title = "On-device AI sandbox", onBack = onBack) { contentPadding ->
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
             contentPadding = contentPadding,
             verticalArrangement = Arrangement.spacedBy(10.dp)
         ) {
             item {
+                ExpressiveGroupedRow(
+                    position = GroupPosition.SINGLE,
+                    title = if (activeLlmModelName != null) {
+                        "Active model · $activeLlmModelName"
+                    } else {
+                        "No on-device AI model installed"
+                    },
+                    subtitle = when (llmEngineStatus) {
+                        is LlmEngineStatus.Ready -> "Loaded on ${llmEngineStatus.backendName} · Ready for instant classification"
+                        is LlmEngineStatus.Loading -> "Loading ${llmEngineStatus.modelName} into memory…"
+                        is LlmEngineStatus.Error -> llmEngineStatus.message
+                        LlmEngineStatus.Unloaded -> if (activeLlmModelName != null) {
+                            "Will load on first run and auto-unload when idle"
+                        } else {
+                            "Tap here to download Gemma 4 E2B or Qwen3 0.6B"
+                        }
+                    },
+                    icon = Icons.Rounded.AutoAwesome,
+                    selected = activeLlmModelName != null,
+                    onClick = onOpenLocalAiModel,
+                    badgeText = if (activeLlmModelName != null) "Manage" else "Install"
+                )
+            }
+
+            item {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    ExpressiveFilterChip(
+                        label = "Talabat Promo",
+                        selected = mode == "FOOD" && sampleBody.contains("Banque Misr"),
+                        onClick = {
+                            mode = "FOOD"
+                            sampleApp = "talabat"
+                            sampleTitle = "talabat"
+                            sampleChannel = ""
+                            sampleBody = "Get EGP 300 off when you pay with your Banque Misr credit card on talabat Mart, delivered to your door in just 15 minutes."
+                        }
+                    )
+                    ExpressiveFilterChip(
+                        label = "Arabic Delivery",
+                        selected = mode == "FOOD" && sampleBody.contains("المندوب"),
+                        onClick = {
+                            mode = "FOOD"
+                            sampleApp = "Instashop"
+                            sampleTitle = "Instashop"
+                            sampleChannel = "Order Updates"
+                            sampleBody = "المندوب في الطريق إليك خلال 15 دقيقة"
+                        }
+                    )
+                    ExpressiveFilterChip(
+                        label = "Amazon Package",
+                        selected = mode == "PACKAGE",
+                        onClick = {
+                            mode = "PACKAGE"
+                            sampleApp = "Amazon Egypt"
+                            sampleTitle = "Out for delivery"
+                            sampleChannel = "Shipment Tracking"
+                            sampleBody = "Your package is out for delivery and arriving today."
+                        }
+                    )
+                    ExpressiveFilterChip(
+                        label = "EgyptAir Flight",
+                        selected = mode == "AIRLINE",
+                        onClick = {
+                            mode = "AIRLINE"
+                            sampleApp = "EgyptAir"
+                            sampleTitle = "EgyptAir MS777"
+                            sampleChannel = "Flight Alerts"
+                            sampleBody = "Now boarding at Gate B12 Terminal 3."
+                        }
+                    )
+                }
+            }
+
+            item {
                 Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                     listOf("FOOD", "PACKAGE", "AIRLINE").forEach { m ->
                         ExpressiveFilterChip(
                             label = m,
                             selected = mode == m,
-                            onClick = {
-                                mode = m
-                                when (m) {
-                                    "FOOD" -> {
-                                        sampleTitle = "Instashop"
-                                        sampleBody = "المندوب في الطريق إليك خلال 15 دقيقة"
-                                    }
-                                    "PACKAGE" -> {
-                                        sampleTitle = "Amazon Egypt"
-                                        sampleBody = "Your package is out for delivery and arriving today."
-                                    }
-                                    "AIRLINE" -> {
-                                        sampleTitle = "EgyptAir MS777"
-                                        sampleBody = "Now boarding at Gate B12 Terminal 3."
-                                    }
-                                }
-                            }
+                            onClick = { mode = m }
                         )
                     }
                 }
             }
+
             item {
                 OutlinedTextField(
                     value = sampleTitle,
@@ -765,26 +863,365 @@ fun TestParserScreen(
                 OutlinedTextField(
                     value = sampleBody,
                     onValueChange = { sampleBody = it },
-                    label = { Text("Notification Text (EN / AR)") },
-                    minLines = 2,
+                    label = { Text("Notification Text (EN / AR / Franco)") },
+                    minLines = 3,
                     modifier = Modifier.fillMaxWidth()
                 )
             }
             item {
-                ExpressiveGroupedRow(
-                    position = GroupPosition.SINGLE,
-                    title = "Parser result",
-                    subtitle = parsedPreview,
-                    icon = Icons.Rounded.BugReport,
-                    useTertiaryBadge = true
+                OutlinedTextField(
+                    value = sampleChannel,
+                    onValueChange = { sampleChannel = it },
+                    label = { Text("Channel Name (optional, e.g. Promotions / Order Updates)") },
+                    singleLine = true,
+                    modifier = Modifier.fillMaxWidth()
                 )
             }
+
             item {
                 Button(
+                    onClick = {
+                        onRunLlmTest(mode, sampleApp, sampleTitle, sampleBody, sampleChannel, false)
+                    },
+                    enabled = activeLlmModelName != null && !isTestingLlm,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    if (isTestingLlm) {
+                        CircularProgressIndicator(
+                            modifier = Modifier.size(18.dp),
+                            strokeWidth = 2.dp,
+                            color = MaterialTheme.colorScheme.onPrimary
+                        )
+                        Spacer(Modifier.width(10.dp))
+                        Text("Running on-device AI…")
+                    } else {
+                        Icon(Icons.Rounded.PlayArrow, contentDescription = null)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Classify with ${activeLlmModelName ?: "on-device AI"}")
+                    }
+                }
+            }
+
+            if (llmTestResult != null) {
+                item {
+                    val verdict = if (llmTestResult.isLiveUpdate) {
+                        "PROMOTE · Stage=${llmTestResult.stage}" +
+                            (llmTestResult.etaMinutes?.let { " · ETA=${it}m" }.orEmpty()) +
+                            (llmTestResult.flightNumber?.let { " · Flight=$it" }.orEmpty()) +
+                            (llmTestResult.gate?.let { " · Gate=$it" }.orEmpty())
+                    } else {
+                        "IGNORED (Not a live update)"
+                    }
+                    val detail = buildString {
+                        if (llmTestResult.reason.isNotBlank()) appendLine(llmTestResult.reason)
+                        append("${llmTestResult.latencyMs} ms · ${llmTestResult.backendUsed.ifBlank { "On-device" }}")
+                    }
+                    ExpressiveGroupedRow(
+                        position = GroupPosition.SINGLE,
+                        title = verdict,
+                        subtitle = detail,
+                        icon = if (llmTestResult.isLiveUpdate) Icons.Rounded.CheckCircle else Icons.Rounded.BugReport,
+                        selected = llmTestResult.isLiveUpdate,
+                        useTertiaryBadge = !llmTestResult.isLiveUpdate
+                    )
+                }
+            }
+
+            item {
+                FilledTonalButton(
                     onClick = { onSendTest(if (mode == "AIRLINE") "METRIC" else "PROGRESS") },
                     modifier = Modifier.fillMaxWidth()
                 ) {
                     Text("Fire matching Live Update preview")
+                }
+            }
+        }
+    }
+}
+
+@Composable
+fun LocalAiModelScreen(
+    selectedModelId: String,
+    backendPreference: LlmBackendPreference,
+    installedModels: List<InstalledLlmModel>,
+    downloadState: LlmDownloadState,
+    engineStatus: LlmEngineStatus,
+    onRefreshInstalled: () -> Unit,
+    onDownloadPreset: (LocalLlmModelSpec) -> Unit,
+    onCancelDownload: () -> Unit,
+    onImportLocalFile: () -> Unit,
+    onSelectModel: (String) -> Unit,
+    onDeleteModel: (String) -> Unit,
+    onSelectBackend: (LlmBackendPreference) -> Unit,
+    onWarmUp: () -> Unit,
+    onUnload: () -> Unit,
+    onOpenSandbox: () -> Unit,
+    onBack: () -> Unit
+) {
+    LaunchedEffect(Unit) { onRefreshInstalled() }
+
+    val installedById = remember(installedModels) { installedModels.associateBy { it.id } }
+    val customModels = remember(installedModels) { installedModels.filter { it.isCustom } }
+    val isBusyDownloading = downloadState is LlmDownloadState.Downloading || downloadState is LlmDownloadState.Importing
+
+    PredictiveBackDetailScaffold(title = "On-device AI model", onBack = onBack) { contentPadding ->
+        LazyColumn(
+            modifier = Modifier.fillMaxSize(),
+            contentPadding = contentPadding,
+            verticalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            // Engine status summary card
+            item {
+                val activeInstalled = installedById[selectedModelId]
+                val statusTitle = when (engineStatus) {
+                    is LlmEngineStatus.Ready -> "${engineStatus.modelName} loaded (${engineStatus.backendName})"
+                    is LlmEngineStatus.Loading -> "Loading ${engineStatus.modelName}…"
+                    is LlmEngineStatus.Error -> "Engine error"
+                    LlmEngineStatus.Unloaded -> activeInstalled?.let { "${it.displayName} ready on disk" }
+                        ?: "No AI model installed yet"
+                }
+                val statusSub = when (engineStatus) {
+                    is LlmEngineStatus.Ready -> "Running 100% offline inside Glance · auto-unloads after 3m idle"
+                    is LlmEngineStatus.Loading -> "Initializing LiteRT-LM weights off the main thread…"
+                    is LlmEngineStatus.Error -> engineStatus.message
+                    LlmEngineStatus.Unloaded -> if (activeInstalled != null) {
+                        "Wakes automatically for watched Food, Package & Airline alerts, then unloads to save RAM"
+                    } else {
+                        "Download a free Apache 2.0 model below (no login or API key needed) to replace keyword matching."
+                    }
+                }
+                Surface(
+                    shape = RoundedCornerShape(24.dp),
+                    color = glanceCardBackground(),
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Column(
+                        modifier = Modifier.padding(16.dp),
+                        verticalArrangement = Arrangement.spacedBy(10.dp)
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(10.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.AutoAwesome,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = statusTitle,
+                                    style = MaterialTheme.typography.titleMedium,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = statusSub,
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+
+                        if (activeInstalled != null) {
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                if (engineStatus is LlmEngineStatus.Ready) {
+                                    OutlinedButton(
+                                        onClick = onUnload,
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Unload RAM") }
+                                } else {
+                                    FilledTonalButton(
+                                        onClick = onWarmUp,
+                                        enabled = engineStatus !is LlmEngineStatus.Loading,
+                                        modifier = Modifier.weight(1f)
+                                    ) { Text("Warm up") }
+                                }
+                                Button(
+                                    onClick = onOpenSandbox,
+                                    modifier = Modifier.weight(1f)
+                                ) { Text("Test sandbox") }
+                            }
+                        }
+                    }
+                }
+            }
+
+            // Active download / import / error card
+            when (downloadState) {
+                is LlmDownloadState.Downloading -> {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Row(
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.SpaceBetween,
+                                    modifier = Modifier.fillMaxWidth()
+                                ) {
+                                    Text(
+                                        text = "Downloading ${downloadState.modelName}",
+                                        style = MaterialTheme.typography.titleSmall,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                    IconButton(onClick = onCancelDownload) {
+                                        Icon(Icons.Rounded.Close, contentDescription = "Cancel download")
+                                    }
+                                }
+                                LinearProgressIndicator(
+                                    progress = { downloadState.progressFraction },
+                                    modifier = Modifier.fillMaxWidth()
+                                )
+                                Text(
+                                    text = "${formatBytes(downloadState.bytesDownloaded)} / ${formatBytes(downloadState.totalBytes)} (${(downloadState.progressFraction * 100).toInt()}%)",
+                                    style = MaterialTheme.typography.labelMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                    }
+                }
+                is LlmDownloadState.Importing -> {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(24.dp),
+                            color = MaterialTheme.colorScheme.primaryContainer.copy(alpha = 0.45f),
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Column(
+                                modifier = Modifier.padding(16.dp),
+                                verticalArrangement = Arrangement.spacedBy(8.dp)
+                            ) {
+                                Text(
+                                    text = "Importing ${downloadState.fileName}…",
+                                    style = MaterialTheme.typography.titleSmall,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                LinearProgressIndicator(modifier = Modifier.fillMaxWidth())
+                            }
+                        }
+                    }
+                }
+                is LlmDownloadState.Error -> {
+                    item {
+                        Surface(
+                            shape = RoundedCornerShape(20.dp),
+                            color = MaterialTheme.colorScheme.errorContainer,
+                            modifier = Modifier.fillMaxWidth()
+                        ) {
+                            Text(
+                                text = downloadState.message,
+                                color = MaterialTheme.colorScheme.onErrorContainer,
+                                style = MaterialTheme.typography.bodySmall,
+                                modifier = Modifier.padding(14.dp)
+                            )
+                        }
+                    }
+                }
+                LlmDownloadState.Idle -> Unit
+            }
+
+            // Downloadable free Apache 2.0 models
+            item { ExpressiveSectionLabel("Free offline models (Apache 2.0)") }
+
+            items(LocalLlmCatalog.presets.size, key = { LocalLlmCatalog.presets[it].id }) { idx ->
+                val spec = LocalLlmCatalog.presets[idx]
+                val installed = installedById[spec.id]
+                val isSelected = selectedModelId == spec.id && installed != null
+                ExpressiveGroupedRow(
+                    position = groupPositionFor(idx, LocalLlmCatalog.presets.size),
+                    title = "${spec.displayName} · ${spec.sizeLabel}",
+                    subtitle = "${spec.subtitle} · ${spec.license}",
+                    icon = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
+                    selected = isSelected,
+                    useTertiaryBadge = idx % 2 == 1,
+                    onClick = {
+                        if (installed != null) {
+                            onSelectModel(spec.id)
+                        } else if (!isBusyDownloading) {
+                            onDownloadPreset(spec)
+                        }
+                    },
+                    trailing = {
+                        if (installed != null) {
+                            Row(verticalAlignment = Alignment.CenterVertically) {
+                                if (isSelected) {
+                                    Text(
+                                        text = "Active",
+                                        style = MaterialTheme.typography.labelMedium,
+                                        fontWeight = FontWeight.SemiBold,
+                                        color = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                                IconButton(onClick = { onDeleteModel(spec.id) }) {
+                                    Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete model")
+                                }
+                            }
+                        } else {
+                            IconButton(
+                                onClick = { onDownloadPreset(spec) },
+                                enabled = !isBusyDownloading
+                            ) {
+                                Icon(Icons.Rounded.Download, contentDescription = "Download ${spec.displayName}")
+                            }
+                        }
+                    }
+                )
+            }
+
+            // Custom imported models
+            if (customModels.isNotEmpty()) {
+                item { ExpressiveSectionLabel("Imported local models") }
+                items(customModels.size, key = { customModels[it].id }) { idx ->
+                    val m = customModels[idx]
+                    val isSelected = selectedModelId == m.id
+                    ExpressiveGroupedRow(
+                        position = groupPositionFor(idx, customModels.size),
+                        title = m.displayName,
+                        subtitle = "${formatBytes(m.sizeBytes)} · Custom .litertlm",
+                        icon = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.Memory,
+                        selected = isSelected,
+                        onClick = { onSelectModel(m.id) },
+                        trailing = {
+                            IconButton(onClick = { onDeleteModel(m.id) }) {
+                                Icon(Icons.Rounded.DeleteOutline, contentDescription = "Delete")
+                            }
+                        }
+                    )
+                }
+            }
+
+            item {
+                ExpressiveGroupedRow(
+                    position = GroupPosition.SINGLE,
+                    title = "Import local .litertlm model",
+                    subtitle = "Load any LiteRT-LM file from device storage (zero permissions)",
+                    icon = Icons.Rounded.FolderOpen,
+                    useTertiaryBadge = true,
+                    onClick = { if (!isBusyDownloading) onImportLocalFile() }
+                )
+            }
+
+            // Compute backend selector
+            item { ExpressiveSectionLabel("Compute acceleration") }
+
+            item {
+                Row(
+                    modifier = Modifier.horizontalScroll(rememberScrollState()),
+                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    LlmBackendPreference.entries.forEach { pref ->
+                        ExpressiveFilterChip(
+                            label = pref.label,
+                            selected = backendPreference == pref,
+                            onClick = { onSelectBackend(pref) }
+                        )
+                    }
                 }
             }
         }

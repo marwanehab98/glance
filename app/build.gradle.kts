@@ -17,8 +17,8 @@ android {
         applicationId = "com.liveglance.app"
         minSdk = 36
         targetSdk = 37
-        versionCode = 13
-        versionName = "1.4.0"
+        versionCode = 22
+        versionName = "1.6.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
@@ -111,6 +111,7 @@ dependencies {
     implementation(libs.kotlinx.serialization.json)
     implementation(libs.kotlinx.coroutines.android)
     implementation(libs.play.services.location)
+    implementation(libs.litertlm.android)
 
     testImplementation(libs.junit)
     testImplementation(libs.robolectric)

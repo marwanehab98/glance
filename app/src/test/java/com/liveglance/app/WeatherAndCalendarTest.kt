@@ -136,4 +136,69 @@ class WeatherAndCalendarTest {
         assertEquals(R.drawable.ic_notif_weather_storm, com.liveglance.app.engine.weather.WeatherIconMapper.iconFor(95, isDay = true))
         assertEquals(R.drawable.ic_notif_weather_storm, com.liveglance.app.engine.weather.WeatherIconMapper.iconForSevereAlert("Thunderstorm Warning", 95))
     }
+
+    @Test
+    fun calendarRemindersTriggerDayBeforeTwoHoursBeforeAndAllDayBirthdays() {
+        val zone = java.time.ZoneId.of("Africa/Cairo")
+        val dec8NineAm = java.time.ZonedDateTime.of(2026, 12, 8, 9, 10, 0, 0, zone).toInstant().toEpochMilli()
+        val dec9NineAm = java.time.ZonedDateTime.of(2026, 12, 9, 9, 0, 0, 0, zone).toInstant().toEpochMilli()
+        val dec9TenAm = java.time.ZonedDateTime.of(2026, 12, 9, 10, 0, 0, 0, zone).toInstant().toEpochMilli()
+
+        // 1. Timed event tomorrow at 9:00 AM with a 1-day (1440m) reminder -> fires at Dec 8 9:00 AM
+        val doctorTomorrow = com.liveglance.app.engine.calendar.CalendarEventItem(
+            eventId = 10L,
+            title = "Dentist appointment",
+            beginMs = dec9NineAm,
+            endMs = dec9TenAm,
+            location = "Maadi Clinic",
+            description = "",
+            allDay = false,
+            reminderMinutes = listOf(1440, 30)
+        )
+        val evalDayBefore = CalendarEngine.evaluateEvents(
+            events = listOf(doctorTomorrow),
+            defaultLeadMinutes = 30,
+            nowMs = dec8NineAm,
+            zone = zone
+        )
+        assertTrue(evalDayBefore.activeDecision is com.liveglance.app.engine.calendar.CalendarAlertDecision.CustomReminder)
+        val rem = evalDayBefore.activeDecision as com.liveglance.app.engine.calendar.CalendarAlertDecision.CustomReminder
+        assertEquals(1440, rem.reminderMinutes)
+        assertEquals("1d", CalendarEngine.formatCountdownChip(doctorTomorrow, rem.displayStartMs, dec8NineAm, zone))
+
+        // 2. All-day birthday on Dec 8 (stored as UTC midnight) with 9:00 AM same-day reminder (-540m)
+        val dec8UtcMidnight = java.time.ZonedDateTime.of(2026, 12, 8, 0, 0, 0, 0, java.time.ZoneOffset.UTC)
+            .toInstant().toEpochMilli()
+        val dec9UtcMidnight = java.time.ZonedDateTime.of(2026, 12, 9, 0, 0, 0, 0, java.time.ZoneOffset.UTC)
+            .toInstant().toEpochMilli()
+        val birthday = com.liveglance.app.engine.calendar.CalendarEventItem(
+            eventId = 20L,
+            title = "Amr's birthday",
+            beginMs = dec8UtcMidnight,
+            endMs = dec9UtcMidnight,
+            location = "",
+            description = "",
+            allDay = true,
+            reminderMinutes = listOf(-540)
+        )
+        val evalBday = CalendarEngine.evaluateEvents(
+            events = listOf(birthday),
+            defaultLeadMinutes = 30,
+            nowMs = dec8NineAm,
+            zone = zone
+        )
+        assertTrue(evalBday.activeDecision is com.liveglance.app.engine.calendar.CalendarAlertDecision.CustomReminder)
+        val bdayRem = evalBday.activeDecision as com.liveglance.app.engine.calendar.CalendarAlertDecision.CustomReminder
+        assertEquals("B-day", CalendarEngine.formatCountdownChip(birthday, bdayRem.displayStartMs, dec8NineAm, zone))
+
+        // 3. All-day event with NO reminders is ignored (does not spam status bar)
+        val holidayNoReminder = birthday.copy(eventId = 21L, title = "Public Holiday", reminderMinutes = emptyList())
+        val evalHoliday = CalendarEngine.evaluateEvents(
+            events = listOf(holidayNoReminder),
+            defaultLeadMinutes = 30,
+            nowMs = dec8NineAm,
+            zone = zone
+        )
+        assertNull(evalHoliday.activeDecision)
+    }
 }

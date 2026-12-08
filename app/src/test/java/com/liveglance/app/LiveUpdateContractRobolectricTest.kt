@@ -50,6 +50,7 @@ class LiveUpdateContractRobolectricTest {
 
     @Before
     fun setUp() {
+        PreferencesStore.clearCacheForTests()
         context = ApplicationProvider.getApplicationContext()
         db = Room.inMemoryDatabaseBuilder(context, AppDatabase::class.java)
             .allowMainThreadQueries()
@@ -182,6 +183,91 @@ class LiveUpdateContractRobolectricTest {
         assertEquals(1, db.sportsTeamDao().getAll().size)
         assertEquals(1, db.financeTickerDao().getAll().size)
         assertEquals("FoodApp", db.watchedAppDao().findByPackage("com.example.food")?.appName)
+    }
+
+    @Test
+    fun notificationDeepLinkRouterPrefersSafeViewActionsAndIgnoresDestructiveActions() {
+        com.liveglance.app.core.liveupdate.NotificationDeepLinkRouter.clearForTests()
+        val dismissPi = android.app.PendingIntent.getActivity(
+            context,
+            1,
+            Intent(context, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        val trackPi = android.app.PendingIntent.getActivity(
+            context,
+            2,
+            Intent(context, MainActivity::class.java),
+            android.app.PendingIntent.FLAG_IMMUTABLE
+        )
+        val actions = arrayOf(
+            Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Mark as done", dismissPi).build(),
+            Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Dismiss", dismissPi).build(),
+            Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Track order", trackPi).build()
+        )
+        val picked = com.liveglance.app.core.liveupdate.NotificationDeepLinkRouter.findSafeViewActionIntent(actions)
+        assertEquals(trackPi, picked)
+
+        val unsafeOnly = arrayOf(
+            Notification.Action.Builder(null as android.graphics.drawable.Icon?, "Cancel order", dismissPi).build(),
+            Notification.Action.Builder(null as android.graphics.drawable.Icon?, "حذف", dismissPi).build()
+        )
+        assertEquals(null, com.liveglance.app.core.liveupdate.NotificationDeepLinkRouter.findSafeViewActionIntent(unsafeOnly))
+
+        com.liveglance.app.core.liveupdate.NotificationDeepLinkRouter.registerTarget(
+            "food_com.talabat",
+            com.liveglance.app.core.liveupdate.DeepLinkTarget(
+                contentIntent = trackPi,
+                viewActionIntent = null,
+                sourcePackage = "com.talabat"
+            )
+        )
+        val resolved = com.liveglance.app.core.liveupdate.NotificationDeepLinkRouter.resolveTarget("food_com.talabat")
+        assertEquals("com.talabat", resolved?.sourcePackage)
+        assertEquals(trackPi, resolved?.contentIntent)
+    }
+
+    @Test
+    fun calendarAndTaskReminderChipClassificationHandlesBirthdaysEventsAndTasks() {
+        val calPkg = "com.google.android.calendar"
+        val tasksPkg = "com.google.android.apps.tasks"
+
+        assertEquals(
+            "B-day",
+            com.liveglance.app.engine.listener.OrderPackageParser.classifyReminderChip(
+                calPkg, "Ahmed's Birthday", "All day"
+            )
+        )
+        assertEquals(
+            "B-day",
+            com.liveglance.app.engine.listener.OrderPackageParser.classifyReminderChip(
+                calPkg, "عيد ميلاد سارة", "اليوم"
+            )
+        )
+        assertEquals(
+            "Today",
+            com.liveglance.app.engine.listener.OrderPackageParser.classifyReminderChip(
+                calPkg, "Public Holiday", "All day · Today"
+            )
+        )
+        assertEquals(
+            "15m",
+            com.liveglance.app.engine.listener.OrderPackageParser.classifyReminderChip(
+                calPkg, "Standup meeting", "Starts in 15 mins"
+            )
+        )
+        assertEquals(
+            "Event",
+            com.liveglance.app.engine.listener.OrderPackageParser.classifyReminderChip(
+                calPkg, "Dentist appointment", "Main clinic"
+            )
+        )
+        assertEquals(
+            "Task",
+            com.liveglance.app.engine.listener.OrderPackageParser.classifyReminderChip(
+                tasksPkg, "Pay electricity bill", "Due today"
+            )
+        )
     }
 
     @Test

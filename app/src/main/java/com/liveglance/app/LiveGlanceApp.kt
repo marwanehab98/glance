@@ -13,8 +13,9 @@ class LiveGlanceApp : Application() {
 
     override fun onCreate() {
         super.onCreate()
-        LiveUpdatePublisher(this).ensureChannels()
+        LiveUpdatePublisher(this).ensureChannels(force = true)
         appScope.launch {
+            com.liveglance.app.core.data.PreferencesStore(this@LiveGlanceApp).currentSettings()
             EngineScheduler.syncAllSchedules(this@LiveGlanceApp)
         }
     }

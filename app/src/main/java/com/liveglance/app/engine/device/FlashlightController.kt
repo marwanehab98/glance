@@ -26,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.roundToInt
 
 data class TorchState(
@@ -63,6 +64,7 @@ data class TorchState(
 
 object FlashlightController {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val stateGeneration = AtomicLong(0L)
     @Volatile private var callback: CameraManager.TorchCallback? = null
     @Volatile private var activeCameraId: String? = null
     @Volatile private var torchStartedAtMs: Long = 0L
@@ -87,11 +89,13 @@ object FlashlightController {
                         torchStartedAtMs = System.currentTimeMillis()
                     }
                     activeCameraId = cameraId
+                    val gen = stateGeneration.incrementAndGet()
                     val state = readTorchState(cm, cameraId, isOn = true)
                     _torchState.value = state
-                    schedulePublish(appContext, cameraId, torchStartedAtMs, immediate = true)
+                    schedulePublish(appContext, cameraId, torchStartedAtMs, gen, immediate = true)
                 } else {
                     if (activeCameraId == null || activeCameraId == cameraId) {
+                        stateGeneration.incrementAndGet()
                         activeCameraId = null
                         torchStartedAtMs = 0L
                         pendingPublishJob?.cancel()
@@ -104,22 +108,23 @@ object FlashlightController {
 
             override fun onTorchStrengthLevelChanged(cameraId: String, newStrengthLevel: Int) {
                 super.onTorchStrengthLevelChanged(cameraId, newStrengthLevel)
-                if (activeCameraId == null || activeCameraId == cameraId) {
-                    activeCameraId = cameraId
-                    lastKnownLevel = newStrengthLevel
-                    val started = torchStartedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis().also {
-                        torchStartedAtMs = it
-                    }
-                    val prev = _torchState.value
-                    val maxLevel = readMaxLevel(cm, cameraId).coerceAtLeast(prev.maxLevel)
-                    _torchState.value = prev.copy(
-                        isOn = true,
-                        currentLevel = newStrengthLevel.coerceIn(1, maxLevel),
-                        maxLevel = maxLevel,
-                        startedAtMs = started
-                    )
-                    schedulePublish(appContext, cameraId, started, immediate = false)
+                // Only update while this camera's torch is confirmed ON; hardware resets torch
+                // strength back to default when turning OFF and must never resurrect a closed card.
+                if (activeCameraId != cameraId) return
+                lastKnownLevel = newStrengthLevel
+                val started = torchStartedAtMs.takeIf { it > 0L } ?: System.currentTimeMillis().also {
+                    torchStartedAtMs = it
                 }
+                val gen = stateGeneration.incrementAndGet()
+                val prev = _torchState.value
+                val maxLevel = readMaxLevel(cm, cameraId).coerceAtLeast(prev.maxLevel)
+                _torchState.value = prev.copy(
+                    isOn = true,
+                    currentLevel = newStrengthLevel.coerceIn(1, maxLevel),
+                    maxLevel = maxLevel,
+                    startedAtMs = started
+                )
+                schedulePublish(appContext, cameraId, started, gen, immediate = false)
             }
         }
         callback = cb
@@ -129,6 +134,7 @@ object FlashlightController {
     fun unregister(context: Context) {
         val cb = callback ?: return
         callback = null
+        stateGeneration.incrementAndGet()
         pendingPublishJob?.cancel()
         val cm = context.applicationContext.getSystemService(CameraManager::class.java) ?: return
         runCatching { cm.unregisterTorchCallback(cb) }
@@ -160,9 +166,10 @@ object FlashlightController {
             }
             activeCameraId = camId
             if (torchStartedAtMs == 0L) torchStartedAtMs = System.currentTimeMillis()
+            val gen = stateGeneration.incrementAndGet()
             val state = readTorchState(cm, camId, isOn = true)
             _torchState.value = state
-            schedulePublish(appContext, camId, torchStartedAtMs, immediate = true)
+            schedulePublish(appContext, camId, torchStartedAtMs, gen, immediate = true)
             true
         }.getOrDefault(false)
     }
@@ -172,10 +179,11 @@ object FlashlightController {
         val cm = appContext.getSystemService(CameraManager::class.java) ?: return false
         val camId = activeCameraId ?: findRearFlashCameraId(cm) ?: return false
         return runCatching {
-            cm.setTorchMode(camId, false)
+            stateGeneration.incrementAndGet()
             activeCameraId = null
             torchStartedAtMs = 0L
             pendingPublishJob?.cancel()
+            cm.setTorchMode(camId, false)
             _torchState.value = readTorchState(cm, camId, isOn = false)
             LiveUpdatePublisher(appContext).cancelModule(FeatureModule.FLASHLIGHT)
             true
@@ -198,6 +206,7 @@ object FlashlightController {
             activeCameraId = camId
             lastKnownLevel = clamped
             if (torchStartedAtMs == 0L) torchStartedAtMs = System.currentTimeMillis()
+            val gen = stateGeneration.incrementAndGet()
             _torchState.value = _torchState.value.copy(
                 isOn = true,
                 currentLevel = clamped,
@@ -205,7 +214,7 @@ object FlashlightController {
                 defaultLevel = readDefaultLevel(cm, camId, maxLevel),
                 startedAtMs = torchStartedAtMs
             )
-            schedulePublish(appContext, camId, torchStartedAtMs, immediate = publishImmediately)
+            schedulePublish(appContext, camId, torchStartedAtMs, gen, immediate = publishImmediately)
             true
         }.getOrDefault(false)
     }
@@ -272,6 +281,7 @@ object FlashlightController {
         appContext: Context,
         cameraId: String?,
         startedAtMs: Long,
+        expectedGen: Long,
         immediate: Boolean
     ) {
         pendingPublishJob?.cancel()
@@ -279,14 +289,21 @@ object FlashlightController {
             if (!immediate) {
                 delay(180L)
             }
-            val settings = PreferencesStore(appContext).currentSettings()
-            if (settings.isEnabled(FeatureModule.FLASHLIGHT) && activeCameraId != null) {
-                publishTorchLiveUpdate(appContext, cameraId, startedAtMs)
-            }
+            if (stateGeneration.get() != expectedGen || activeCameraId == null) return@launch
+            val settings = PreferencesStore(appContext).fastCurrentSettings()
+            if (!settings.isEnabled(FeatureModule.FLASHLIGHT)) return@launch
+            if (stateGeneration.get() != expectedGen || activeCameraId == null) return@launch
+            publishTorchLiveUpdate(appContext, cameraId, startedAtMs, expectedGen)
         }
     }
 
-    suspend fun publishTorchLiveUpdate(context: Context, cameraId: String?, startedAtMs: Long) {
+    suspend fun publishTorchLiveUpdate(
+        context: Context,
+        cameraId: String?,
+        startedAtMs: Long,
+        expectedGen: Long = stateGeneration.get()
+    ) {
+        if (stateGeneration.get() != expectedGen || activeCameraId == null) return
         val publisher = LiveUpdatePublisher(context)
         val (hasStrength, strengthPct) = supportsStrengthControl(context, cameraId)
 
@@ -325,7 +342,9 @@ object FlashlightController {
             context,
             2405,
             Intent(context, FlashlightSliderActivity::class.java).apply {
-                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or
+                    Intent.FLAG_ACTIVITY_CLEAR_TOP or
+                    Intent.FLAG_ACTIVITY_NO_ANIMATION
             },
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
@@ -337,7 +356,8 @@ object FlashlightController {
             }
         }
 
-        publisher.publish(
+        if (stateGeneration.get() != expectedGen || activeCameraId == null) return
+        val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.FLASHLIGHT,
                 dedupKey = "flashlight_active",
@@ -352,6 +372,10 @@ object FlashlightController {
             ),
             bypassDismissCheck = true
         )
+        // Double-check after notify() in case torch turned off mid-IPC
+        if (res.posted && (stateGeneration.get() != expectedGen || activeCameraId == null)) {
+            publisher.cancelModule(FeatureModule.FLASHLIGHT)
+        }
     }
 
     private fun readTorchState(cm: CameraManager, camId: String, isOn: Boolean): TorchState {

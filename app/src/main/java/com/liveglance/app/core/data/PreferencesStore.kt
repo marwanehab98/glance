@@ -33,7 +33,9 @@ data class AppSettings(
     val weatherApiKey: String = "",
     val flightApiKey: String = "",
     val lastLat: Double? = null,
-    val lastLon: Double? = null
+    val lastLon: Double? = null,
+    val selectedLlmModelId: String = "",
+    val llmBackendPreference: String = "AUTO"
 ) {
     fun isEnabled(module: FeatureModule): Boolean = module in enabledModules
     fun shouldDismissOriginal(module: FeatureModule): Boolean = module in dismissOriginalModules
@@ -60,16 +62,30 @@ class PreferencesStore(private val dataStore: DataStore<Preferences>) {
         val FLIGHT_API_KEY = stringPreferencesKey("flight_api_key")
         val LAST_LAT = doublePreferencesKey("last_lat")
         val LAST_LON = doublePreferencesKey("last_lon")
+        val SELECTED_LLM_MODEL_ID = stringPreferencesKey("selected_llm_model_id")
+        val LLM_BACKEND_PREF = stringPreferencesKey("llm_backend_pref")
     }
 
     val settingsFlow: Flow<AppSettings> = dataStore.data.map { prefs ->
+        mapPrefs(prefs).also { cachedSettings = it }
+    }
+
+    suspend fun currentSettings(): AppSettings = settingsFlow.first()
+
+    /**
+     * Zero-I/O fast path for latency-sensitive hardware callbacks (Flashlight, Bluetooth,
+     * NotificationListener). Returns the in-memory cached settings once warmed up.
+     */
+    suspend fun fastCurrentSettings(): AppSettings = cachedSettings ?: currentSettings()
+
+    private fun mapPrefs(prefs: Preferences): AppSettings {
         val enabled = FeatureModule.entries.filterTo(mutableSetOf()) { module ->
             prefs[Keys.moduleKey(module)] ?: false
         }
         val dismissOriginal = FeatureModule.listenerDependentModules.filterTo(mutableSetOf()) { module ->
             prefs[Keys.dismissOriginalKey(module)] ?: false
         }
-        AppSettings(
+        return AppSettings(
             enabledModules = enabled,
             dismissOriginalModules = dismissOriginal,
             useFahrenheit = prefs[Keys.USE_FAHRENHEIT] ?: false,
@@ -85,38 +101,43 @@ class PreferencesStore(private val dataStore: DataStore<Preferences>) {
             weatherApiKey = prefs[Keys.WEATHER_API_KEY] ?: "",
             flightApiKey = prefs[Keys.FLIGHT_API_KEY] ?: "",
             lastLat = prefs[Keys.LAST_LAT],
-            lastLon = prefs[Keys.LAST_LON]
+            lastLon = prefs[Keys.LAST_LON],
+            selectedLlmModelId = prefs[Keys.SELECTED_LLM_MODEL_ID] ?: "",
+            llmBackendPreference = prefs[Keys.LLM_BACKEND_PREF] ?: "AUTO"
         )
     }
 
-    suspend fun currentSettings(): AppSettings = settingsFlow.first()
+    private suspend fun editAndCache(transform: (androidx.datastore.preferences.core.MutablePreferences) -> Unit) {
+        val updated = dataStore.edit(transform)
+        cachedSettings = mapPrefs(updated)
+    }
 
     suspend fun setModuleEnabled(module: FeatureModule, enabled: Boolean) {
-        dataStore.edit { it[Keys.moduleKey(module)] = enabled }
+        editAndCache { it[Keys.moduleKey(module)] = enabled }
     }
 
     suspend fun setDismissOriginal(module: FeatureModule, dismiss: Boolean) {
-        dataStore.edit { it[Keys.dismissOriginalKey(module)] = dismiss }
+        editAndCache { it[Keys.dismissOriginalKey(module)] = dismiss }
     }
 
     suspend fun setUseFahrenheit(value: Boolean) {
-        dataStore.edit { it[Keys.USE_FAHRENHEIT] = value }
+        editAndCache { it[Keys.USE_FAHRENHEIT] = value }
     }
 
     suspend fun setAqiThreshold(threshold: Int) {
-        dataStore.edit { it[Keys.AQI_THRESHOLD] = threshold.coerceIn(50, 300) }
+        editAndCache { it[Keys.AQI_THRESHOLD] = threshold.coerceIn(50, 300) }
     }
 
     suspend fun setFinanceThreshold(percent: Double) {
-        dataStore.edit { it[Keys.FINANCE_THRESHOLD] = percent.coerceIn(0.5, 25.0) }
+        editAndCache { it[Keys.FINANCE_THRESHOLD] = percent.coerceIn(0.5, 25.0) }
     }
 
     suspend fun setCalendarLeadMinutes(minutes: Int) {
-        dataStore.edit { it[Keys.CALENDAR_LEAD_MINUTES] = minutes.coerceIn(5, 120) }
+        editAndCache { it[Keys.CALENDAR_LEAD_MINUTES] = minutes.coerceIn(5, 120) }
     }
 
     suspend fun setQuietHours(enabled: Boolean, startHour: Int, endHour: Int) {
-        dataStore.edit {
+        editAndCache {
             it[Keys.QUIET_HOURS_ENABLED] = enabled
             it[Keys.QUIET_START_HOUR] = startHour.coerceIn(0, 23)
             it[Keys.QUIET_END_HOUR] = endHour.coerceIn(0, 23)
@@ -124,7 +145,7 @@ class PreferencesStore(private val dataStore: DataStore<Preferences>) {
     }
 
     suspend fun setLocalBedtime(enabled: Boolean, hour: Int, minute: Int) {
-        dataStore.edit {
+        editAndCache {
             it[Keys.LOCAL_BEDTIME_ENABLED] = enabled
             it[Keys.LOCAL_BEDTIME_HOUR] = hour.coerceIn(0, 23)
             it[Keys.LOCAL_BEDTIME_MINUTE] = minute.coerceIn(0, 59)
@@ -132,17 +153,34 @@ class PreferencesStore(private val dataStore: DataStore<Preferences>) {
     }
 
     suspend fun setWeatherApiKey(key: String) {
-        dataStore.edit { it[Keys.WEATHER_API_KEY] = key.trim() }
+        editAndCache { it[Keys.WEATHER_API_KEY] = key.trim() }
     }
 
     suspend fun setFlightApiKey(key: String) {
-        dataStore.edit { it[Keys.FLIGHT_API_KEY] = key.trim() }
+        editAndCache { it[Keys.FLIGHT_API_KEY] = key.trim() }
     }
 
     suspend fun saveLastLocation(lat: Double, lon: Double) {
-        dataStore.edit {
+        editAndCache {
             it[Keys.LAST_LAT] = lat
             it[Keys.LAST_LON] = lon
+        }
+    }
+
+    suspend fun setSelectedLlmModelId(modelId: String) {
+        editAndCache { it[Keys.SELECTED_LLM_MODEL_ID] = modelId.trim() }
+    }
+
+    suspend fun setLlmBackendPreference(backend: String) {
+        editAndCache { it[Keys.LLM_BACKEND_PREF] = backend.uppercase() }
+    }
+
+    companion object {
+        @Volatile
+        private var cachedSettings: AppSettings? = null
+
+        internal fun clearCacheForTests() {
+            cachedSettings = null
         }
     }
 }

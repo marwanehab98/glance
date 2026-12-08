@@ -24,10 +24,12 @@ import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
 import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
 import com.liveglance.app.engine.travel.FlightTrackerEngine
 import java.text.SimpleDateFormat
+import java.time.Instant
 import java.time.LocalDate
 import java.time.LocalDateTime
 import java.time.LocalTime
 import java.time.ZoneId
+import java.time.ZoneOffset
 import java.util.Date
 import java.util.Locale
 
@@ -38,13 +40,31 @@ data class CalendarEventItem(
     val endMs: Long,
     val location: String,
     val description: String,
-    val allDay: Boolean
+    val allDay: Boolean,
+    val reminderMinutes: List<Int> = emptyList()
 )
 
 data class DetectedFlight(
     val flightNumber: String,
     val origin: String,
     val destination: String
+)
+
+internal sealed interface CalendarAlertDecision {
+    data class InProgress(val event: CalendarEventItem) : CalendarAlertDecision
+    data class Imminent(val event: CalendarEventItem) : CalendarAlertDecision
+    data class CustomReminder(
+        val event: CalendarEventItem,
+        val reminderMinutes: Int,
+        val triggerMs: Long,
+        val expiresAtMs: Long,
+        val displayStartMs: Long
+    ) : CalendarAlertDecision
+}
+
+internal data class CalendarEvalResult(
+    val activeDecision: CalendarAlertDecision?,
+    val nextAlarmMs: Long?
 )
 
 object CalendarEngine {
@@ -55,6 +75,7 @@ object CalendarEngine {
     )
     private val FLIGHT_NUMBER_REGEX = Regex("""\b([A-Z]{2})\s?(\d{2,4})\b""")
     private val ROUTE_REGEX = Regex("""\b([A-Z]{3})\s*(?:to|->|→|-)\s*([A-Z]{3})\b""")
+    private const val CUSTOM_REMINDER_WINDOW_MS = 2 * 60 * 60 * 1000L
 
     fun extractMeetingUrl(location: String, description: String): String? =
         MEETING_URL_REGEX.find("$location $description")?.value?.trimEnd(')', ']', '.', ',')
@@ -76,8 +97,136 @@ object CalendarEngine {
         )
     }
 
+    /**
+     * Converts Android CalendarContract's UTC-midnight all-day timestamp into local midnight
+     * of that calendar date so all-day reminders fire at the user's local clock time.
+     */
+    internal fun normalizeAllDayMidnightMs(
+        utcBeginMs: Long,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): Long {
+        val utcDate = Instant.ofEpochMilli(utcBeginMs).atZone(ZoneOffset.UTC).toLocalDate()
+        return utcDate.atStartOfDay(zone).toInstant().toEpochMilli()
+    }
+
+    internal fun formatCountdownChip(
+        event: CalendarEventItem,
+        targetStartMs: Long,
+        nowMs: Long,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): String {
+        val lower = "${event.title} ${event.description}".lowercase()
+        if (lower.contains("birthday") || lower.contains("b-day") || lower.contains("bday") || lower.contains("عيد ميلاد")) {
+            return "B-day"
+        }
+        val diffMs = (targetStartMs - nowMs).coerceAtLeast(0L)
+        if (event.allDay) {
+            val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+            val eventDate = Instant.ofEpochMilli(targetStartMs).atZone(zone).toLocalDate()
+            if (eventDate == today) return "Today"
+            val days = java.time.temporal.ChronoUnit.DAYS.between(today, eventDate).coerceAtLeast(1)
+            return "${days}d".take(7)
+        }
+        val totalMin = (diffMs / 60_000L).coerceAtLeast(1)
+        return when {
+            totalMin >= 23 * 60 -> {
+                val days = ((totalMin + 12 * 60) / (24 * 60)).coerceAtLeast(1)
+                "${days}d"
+            }
+            totalMin >= 60 -> {
+                val h = totalMin / 60
+                val m = totalMin % 60
+                val label = if (m == 0L || h >= 10L) "${h}h" else "${h}h${m}m"
+                label.take(7)
+            }
+            else -> "${totalMin}m"
+        }
+    }
+
+    internal fun evaluateEvents(
+        events: List<CalendarEventItem>,
+        defaultLeadMinutes: Int,
+        nowMs: Long,
+        zone: ZoneId = ZoneId.systemDefault()
+    ): CalendarEvalResult {
+        val leadMs = defaultLeadMinutes * 60_000L
+        var nextAlarmMs: Long? = null
+
+        val timedEvents = events.filter { !it.allDay }
+
+        // 1. In-progress timed event takes top priority
+        val activeEvent = timedEvents.firstOrNull { nowMs in it.beginMs until it.endMs }
+        if (activeEvent != null) {
+            nextAlarmMs = minOfNotNull(nextAlarmMs, activeEvent.endMs + 2_000L)
+            return CalendarEvalResult(CalendarAlertDecision.InProgress(activeEvent), nextAlarmMs)
+        }
+
+        // 2. Imminent timed event within global lead window
+        val imminentEvent = timedEvents.firstOrNull { it.beginMs > nowMs && (it.beginMs - nowMs) <= leadMs }
+        if (imminentEvent != null) {
+            nextAlarmMs = minOfNotNull(nextAlarmMs, imminentEvent.beginMs + 2_000L)
+            return CalendarEvalResult(CalendarAlertDecision.Imminent(imminentEvent), nextAlarmMs)
+        }
+
+        // 3. Per-event CalendarContract.Reminders (including 1-day/2-hour alerts & all-day birthdays)
+        var bestReminder: CalendarAlertDecision.CustomReminder? = null
+        for (ev in events) {
+            if (!ev.allDay && ev.beginMs > nowMs) {
+                val globalTrigger = ev.beginMs - leadMs
+                if (globalTrigger > nowMs) {
+                    nextAlarmMs = minOfNotNull(nextAlarmMs, globalTrigger)
+                }
+            }
+            if (ev.reminderMinutes.isEmpty()) continue
+
+            val displayStartMs = if (ev.allDay) normalizeAllDayMidnightMs(ev.beginMs, zone) else ev.beginMs
+            val eventEndMs = if (ev.allDay) {
+                val utcDate = Instant.ofEpochMilli(ev.beginMs).atZone(ZoneOffset.UTC).toLocalDate()
+                utcDate.plusDays(1).atStartOfDay(zone).toInstant().toEpochMilli()
+            } else {
+                ev.beginMs
+            }
+
+            for (rawMin in ev.reminderMinutes) {
+                val effectiveMin = if (rawMin == CalendarContract.Reminders.MINUTES_DEFAULT) {
+                    defaultLeadMinutes
+                } else {
+                    rawMin
+                }
+                val triggerMs = displayStartMs - effectiveMin * 60_000L
+                val expiresAtMs = if (ev.allDay) {
+                    eventEndMs
+                } else {
+                    minOf(eventEndMs, triggerMs + CUSTOM_REMINDER_WINDOW_MS)
+                }
+
+                if (nowMs in triggerMs until expiresAtMs) {
+                    val candidate = CalendarAlertDecision.CustomReminder(
+                        event = ev,
+                        reminderMinutes = effectiveMin,
+                        triggerMs = triggerMs,
+                        expiresAtMs = expiresAtMs,
+                        displayStartMs = displayStartMs
+                    )
+                    // Prefer the reminder with the soonest event start time (or latest trigger if tied)
+                    if (bestReminder == null ||
+                        candidate.displayStartMs < bestReminder.displayStartMs ||
+                        (candidate.displayStartMs == bestReminder.displayStartMs && candidate.triggerMs > bestReminder.triggerMs)
+                    ) {
+                        bestReminder = candidate
+                    }
+                    nextAlarmMs = minOfNotNull(nextAlarmMs, expiresAtMs + 2_000L)
+                } else if (triggerMs > nowMs) {
+                    nextAlarmMs = minOfNotNull(nextAlarmMs, triggerMs)
+                }
+            }
+        }
+
+        return CalendarEvalResult(activeDecision = bestReminder, nextAlarmMs = nextAlarmMs)
+    }
+
     suspend fun syncAndPublish(context: Context, nowMs: Long = System.currentTimeMillis()) {
-        val prefs = PreferencesStore(context).currentSettings()
+        val prefs = PreferencesStore(context).fastCurrentSettings()
         val db = AppDatabase.getInstance(context)
         val publisher = LiveUpdatePublisher(context, db)
 
@@ -86,13 +235,14 @@ object CalendarEngine {
         val bedtimeEnabled = prefs.isEnabled(FeatureModule.BEDTIME)
 
         if (upcomingEnabled || travelEnabled) {
-            val events = queryUpcomingEvents(context, nowMs, windowHours = 24)
+            val events = queryUpcomingEvents(context, nowMs, windowHours = 24L * 7L)
             var nextAlarmTriggerMs: Long? = null
 
-            // 1. Detect Gmail-synced Calendar flights for #16 Travel
+            // 1. Detect Gmail-synced Calendar flights for #16 Travel (within 24h)
             if (travelEnabled) {
                 db.trackedFlightDao().pruneExpiredCalendarFlights(nowMs - 2 * 60 * 60 * 1000L)
-                events.forEach { ev ->
+                val flightCutoff = nowMs + 24 * 60 * 60 * 1000L
+                events.filter { it.beginMs <= flightCutoff }.forEach { ev ->
                     val detected = detectFlightFromEvent(ev.title, ev.location, ev.description)
                     if (detected != null) {
                         val existing = db.trackedFlightDao().getUpcomingOrActive(nowMs - 60_000L)
@@ -115,33 +265,30 @@ object CalendarEngine {
                 FlightTrackerEngine.evaluateAndPublish(context, nowMs)
             }
 
-            // 2. Publish #9 Upcoming event (pre-event countdown OR in-progress bar)
+            // 2. Publish #9 Upcoming event (in-progress bar, imminent countdown, OR per-event CalendarContract.Reminders)
             if (upcomingEnabled) {
-                val leadMs = prefs.calendarLeadMinutes * 60_000L
                 val nonFlightEvents = events.filter {
-                    !it.allDay && (!travelEnabled || detectFlightFromEvent(it.title, it.location, it.description) == null)
+                    !travelEnabled || detectFlightFromEvent(it.title, it.location, it.description) == null
                 }
+                val eval = evaluateEvents(
+                    events = nonFlightEvents,
+                    defaultLeadMinutes = prefs.calendarLeadMinutes,
+                    nowMs = nowMs
+                )
+                nextAlarmTriggerMs = minOfNotNull(nextAlarmTriggerMs, eval.nextAlarmMs)
 
-                val activeEvent = nonFlightEvents.firstOrNull { nowMs in it.beginMs until it.endMs }
-                val imminentEvent = nonFlightEvents.firstOrNull {
-                    it.beginMs > nowMs && (it.beginMs - nowMs) <= leadMs
-                }
-
-                when {
-                    activeEvent != null -> {
-                        publishInProgressEvent(context, publisher, activeEvent, nowMs)
-                        nextAlarmTriggerMs = minOfNotNull(nextAlarmTriggerMs, activeEvent.endMs + 2_000L)
+                when (val decision = eval.activeDecision) {
+                    is CalendarAlertDecision.InProgress -> {
+                        publishInProgressEvent(context, publisher, decision.event, nowMs)
                     }
-                    imminentEvent != null -> {
-                        publishPreEventCountdown(context, publisher, imminentEvent, nowMs)
-                        nextAlarmTriggerMs = minOfNotNull(nextAlarmTriggerMs, imminentEvent.beginMs + 2_000L)
+                    is CalendarAlertDecision.Imminent -> {
+                        publishPreEventCountdown(context, publisher, decision.event, nowMs)
                     }
-                    else -> {
+                    is CalendarAlertDecision.CustomReminder -> {
+                        publishCustomReminder(context, publisher, decision, nowMs)
+                    }
+                    null -> {
                         publisher.cancelModule(FeatureModule.UPCOMING)
-                        val futureEvent = nonFlightEvents.firstOrNull { it.beginMs > nowMs }
-                        if (futureEvent != null) {
-                            nextAlarmTriggerMs = minOfNotNull(nextAlarmTriggerMs, futureEvent.beginMs - leadMs)
-                        }
                     }
                 }
             }
@@ -180,7 +327,51 @@ object CalendarEngine {
                 whenEpochMs = event.beginMs,
                 template = LiveUpdateTemplate.Standard(body),
                 actions = actions,
-                contentIntent = calendarOpenIntent(context, event.eventId)
+                contentIntent = calendarOpenIntent(context, event.eventId),
+                sourceApp = "Calendar"
+            )
+        )
+    }
+
+    private suspend fun publishCustomReminder(
+        context: Context,
+        publisher: LiveUpdatePublisher,
+        decision: CalendarAlertDecision.CustomReminder,
+        nowMs: Long
+    ) {
+        val event = decision.event
+        val zone = ZoneId.systemDefault()
+        val chip = formatCountdownChip(event, decision.displayStartMs, nowMs, zone)
+        val today = Instant.ofEpochMilli(nowMs).atZone(zone).toLocalDate()
+        val eventDate = Instant.ofEpochMilli(decision.displayStartMs).atZone(zone).toLocalDate()
+        val dayPrefix = when (eventDate) {
+            today -> "Today"
+            today.plusDays(1) -> "Tomorrow"
+            else -> SimpleDateFormat("EEE, MMM d", Locale.getDefault()).format(Date(decision.displayStartMs))
+        }
+        val body = buildString {
+            if (event.allDay) {
+                append("$dayPrefix · All day")
+            } else {
+                append("$dayPrefix · ${formatTime(event.beginMs)} – ${formatTime(event.endMs)}")
+            }
+            if (event.location.isNotBlank()) append(" · ${event.location}")
+        }
+        val actions = buildEventActions(context, event)
+        val remainingMs = (decision.expiresAtMs - nowMs).coerceAtLeast(15 * 60_000L)
+
+        publisher.publish(
+            LiveUpdateRequest(
+                module = FeatureModule.UPCOMING,
+                dedupKey = "cal_rem_${event.eventId}_${event.beginMs}_${decision.reminderMinutes}",
+                title = event.title.ifBlank { if (chip == "B-day") "Birthday" else "Upcoming event" },
+                shortChipText = chip,
+                whenEpochMs = if (event.allDay) null else event.beginMs,
+                template = LiveUpdateTemplate.Standard(body),
+                actions = actions,
+                contentIntent = calendarOpenIntent(context, event.eventId),
+                dismissCooldownMs = remainingMs,
+                sourceApp = "Calendar"
             )
         )
     }
@@ -213,7 +404,8 @@ object CalendarEngine {
                     )
                 ),
                 actions = actions,
-                contentIntent = calendarOpenIntent(context, event.eventId)
+                contentIntent = calendarOpenIntent(context, event.eventId),
+                sourceApp = "Calendar"
             )
         )
     }
@@ -226,7 +418,7 @@ object CalendarEngine {
         nowMs: Long
     ) {
         val zone = ZoneId.systemDefault()
-        val now = LocalDateTime.ofInstant(java.time.Instant.ofEpochMilli(nowMs), zone)
+        val now = LocalDateTime.ofInstant(Instant.ofEpochMilli(nowMs), zone)
         var target = LocalDateTime.of(now.toLocalDate(), LocalTime.of(bedHour, bedMinute))
         if (target.isBefore(now)) target = target.plusDays(1)
         val targetMs = target.atZone(zone).toInstant().toEpochMilli()
@@ -301,7 +493,7 @@ object CalendarEngine {
             ) != PackageManager.PERMISSION_GRANTED
         ) return emptyList()
 
-        val start = nowMs - 2 * 60 * 60 * 1000L
+        val start = nowMs - 24 * 60 * 60 * 1000L
         val end = nowMs + windowHours * 60 * 60 * 1000L
         val uriBuilder = CalendarContract.Instances.CONTENT_URI.buildUpon()
         ContentUris.appendId(uriBuilder, start)
@@ -317,7 +509,7 @@ object CalendarEngine {
             CalendarContract.Instances.ALL_DAY
         )
 
-        val results = mutableListOf<CalendarEventItem>()
+        val rawEvents = mutableListOf<CalendarEventItem>()
         runCatching {
             context.contentResolver.query(
                 uriBuilder.build(),
@@ -327,7 +519,7 @@ object CalendarEngine {
                 "${CalendarContract.Instances.BEGIN} ASC"
             )?.use { cursor ->
                 while (cursor.moveToNext()) {
-                    results += CalendarEventItem(
+                    rawEvents += CalendarEventItem(
                         eventId = cursor.getLong(0),
                         title = cursor.getString(1).orEmpty(),
                         beginMs = cursor.getLong(2),
@@ -339,7 +531,53 @@ object CalendarEngine {
                 }
             }
         }
-        return results
+        if (rawEvents.isEmpty()) return emptyList()
+
+        val remindersByEventId = queryRemindersForEvents(context, rawEvents.map { it.eventId }.distinct())
+        return rawEvents.map { ev ->
+            ev.copy(reminderMinutes = remindersByEventId[ev.eventId].orEmpty())
+        }
+    }
+
+    private fun queryRemindersForEvents(
+        context: Context,
+        eventIds: List<Long>
+    ): Map<Long, List<Int>> {
+        if (eventIds.isEmpty()) return emptyMap()
+        val result = mutableMapOf<Long, MutableList<Int>>()
+        val projection = arrayOf(
+            CalendarContract.Reminders.EVENT_ID,
+            CalendarContract.Reminders.MINUTES,
+            CalendarContract.Reminders.METHOD
+        )
+        // Batch IN-clause queries safely (SQLite max host parameters)
+        eventIds.chunked(200).forEach { batch ->
+            val placeholders = batch.joinToString(",") { "?" }
+            val selection = "${CalendarContract.Reminders.EVENT_ID} IN ($placeholders)"
+            val args = batch.map { it.toString() }.toTypedArray()
+            runCatching {
+                context.contentResolver.query(
+                    CalendarContract.Reminders.CONTENT_URI,
+                    projection,
+                    selection,
+                    args,
+                    null
+                )?.use { cursor ->
+                    while (cursor.moveToNext()) {
+                        val eventId = cursor.getLong(0)
+                        val minutes = cursor.getInt(1)
+                        val method = cursor.getInt(2)
+                        val isAlertMethod = method == CalendarContract.Reminders.METHOD_DEFAULT ||
+                            method == CalendarContract.Reminders.METHOD_ALERT ||
+                            method == CalendarContract.Reminders.METHOD_ALARM
+                        if (isAlertMethod) {
+                            result.getOrPut(eventId) { mutableListOf() }.add(minutes)
+                        }
+                    }
+                }
+            }
+        }
+        return result
     }
 
     fun scheduleExactAlarm(context: Context, reqCode: Int, action: String, triggerAtMs: Long) {

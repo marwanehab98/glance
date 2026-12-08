@@ -102,6 +102,9 @@ class ComposeUiRobolectricTest {
                 SettingsScreen(
                     settings = AppSettings(),
                     readiness = readyState,
+                    activeLlmModelName = null,
+                    llmDownloadState = com.liveglance.app.engine.ai.LlmDownloadState.Idle,
+                    onOpenLocalAiModel = {},
                     onRequestPostNotifications = {},
                     onOpenPromotedSettings = {},
                     onOpenListenerSettings = {},

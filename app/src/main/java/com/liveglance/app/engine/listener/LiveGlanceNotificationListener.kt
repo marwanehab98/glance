@@ -3,6 +3,7 @@ package com.liveglance.app.engine.listener
 import android.app.AlarmManager
 import android.app.Notification
 import android.os.Build
+import android.provider.Settings
 import android.service.notification.NotificationListenerService
 import android.service.notification.StatusBarNotification
 import com.liveglance.app.core.data.AppDatabase
@@ -14,8 +15,11 @@ import com.liveglance.app.core.liveupdate.LiveMetricValue
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
 import com.liveglance.app.core.liveupdate.LiveUpdateRequest
 import com.liveglance.app.core.liveupdate.LiveUpdateTemplate
+import com.liveglance.app.core.liveupdate.NotificationDeepLinkRouter
 import com.liveglance.app.core.liveupdate.ProgressPointSpec
 import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
+import com.liveglance.app.engine.ai.LocalLlmNotificationClassifier
+import com.liveglance.app.engine.ai.NotificationClassificationInput
 import com.liveglance.app.engine.device.BluetoothMonitor
 import com.liveglance.app.engine.device.FlashlightController
 import kotlinx.coroutines.CoroutineScope
@@ -27,10 +31,12 @@ import kotlinx.coroutines.launch
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
+import java.util.concurrent.ConcurrentHashMap
 
 class LiveGlanceNotificationListener : NotificationListenerService() {
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val recentFingerprints = ConcurrentHashMap<String, Long>()
 
     override fun onListenerConnected() {
         super.onListenerConnected()
@@ -55,9 +61,34 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         runCatching { cancelNotification(sbn.key) }
     }
 
+    private fun isRecentDuplicate(packageName: String, title: String, body: String): Boolean {
+        val now = System.currentTimeMillis()
+        recentFingerprints.entries.removeIf { now - it.value > 30_000L }
+        val key = "$packageName|${title.trim()}|${body.trim()}"
+        val prev = recentFingerprints.put(key, now)
+        return prev != null && (now - prev) < 30_000L
+    }
+
     override fun onNotificationPosted(sbn: StatusBarNotification) {
+        handleNotificationPosted(sbn, runCatching { currentRanking }.getOrNull())
+    }
+
+    override fun onNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
+        handleNotificationPosted(sbn, rankingMap)
+    }
+
+    private fun handleNotificationPosted(sbn: StatusBarNotification, rankingMap: RankingMap?) {
         if (sbn.packageName == packageName) return
         val notif = sbn.notification ?: return
+
+        // Drop Android group summary notifications (prevents duplicate Activity entries)
+        if ((notif.flags and Notification.FLAG_GROUP_SUMMARY) != 0) return
+
+        // Drop explicit OS promotional / social / recommendation categories before waking the LLM
+        if (notif.category == Notification.CATEGORY_PROMO ||
+            notif.category == Notification.CATEGORY_SOCIAL ||
+            notif.category == Notification.CATEGORY_RECOMMENDATION
+        ) return
 
         // Automatic dedup: if the source app ALREADY promotes a native Live Update, step aside
         val alreadyPromotedNative = runCatching {
@@ -79,28 +110,53 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         val body = bigText.ifBlank { text }
 
         if (title.isBlank() && body.isBlank()) return
+        if (isRecentDuplicate(sbn.packageName, title, body)) return
+
+        val channelName = runCatching {
+            val ranking = Ranking()
+            if (rankingMap?.getRanking(sbn.key, ranking) == true) {
+                ranking.channel?.name?.toString()
+            } else {
+                null
+            }
+        }.getOrNull()
+        val hasBigPicture = extras.containsKey(Notification.EXTRA_PICTURE) ||
+            extras.getString(Notification.EXTRA_TEMPLATE)?.contains("BigPicture", ignoreCase = true) == true
+        val hasProgress = extras.getInt(Notification.EXTRA_PROGRESS_MAX, 0) > 0
+        val isOngoing = (notif.flags and Notification.FLAG_ONGOING_EVENT) != 0
 
         scope.launch {
-            val prefs = PreferencesStore(applicationContext).currentSettings()
+            val prefs = PreferencesStore(applicationContext).fastCurrentSettings()
             val db = AppDatabase.getInstance(applicationContext)
             val publisher = LiveUpdatePublisher(applicationContext, db)
 
-            // 1. Watched user-selected apps (#11 Food, #12 Package, #16 Airline)
+            // 1. Watched user-selected apps (#11 Food, #12 Package, #16 Airline) — classified by on-device LLM
             val watched = db.watchedAppDao().findByPackage(sbn.packageName)
             if (watched != null) {
+                val input = NotificationClassificationInput(
+                    category = watched.category,
+                    appName = watched.appName,
+                    title = title,
+                    body = body,
+                    channelName = channelName,
+                    channelId = notif.channelId,
+                    hasBigPicture = hasBigPicture,
+                    hasProgress = hasProgress,
+                    isOngoing = isOngoing
+                )
                 when (watched.category) {
                     "FOOD" -> if (prefs.isEnabled(FeatureModule.FOOD_ORDERS)) {
-                        val posted = handleFoodOrder(publisher, sbn, watched.appName, title, body)
+                        val posted = handleFoodOrder(publisher, sbn, watched.appName, input)
                         dismissOriginalIfEnabled(prefs, FeatureModule.FOOD_ORDERS, sbn, posted)
                         return@launch
                     }
                     "PACKAGE" -> if (prefs.isEnabled(FeatureModule.PACKAGE_DELIVERY)) {
-                        val posted = handlePackage(publisher, sbn, watched.appName, title, body)
+                        val posted = handlePackage(publisher, sbn, watched.appName, input)
                         dismissOriginalIfEnabled(prefs, FeatureModule.PACKAGE_DELIVERY, sbn, posted)
                         return@launch
                     }
                     "AIRLINE" -> if (prefs.isEnabled(FeatureModule.TRAVEL)) {
-                        val posted = handleAirline(publisher, sbn, watched.appName, title, body)
+                        val posted = handleAirline(publisher, sbn, watched.appName, title, input)
                         dismissOriginalIfEnabled(prefs, FeatureModule.TRAVEL, sbn, posted)
                         return@launch
                     }
@@ -120,6 +176,11 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             if (prefs.isEnabled(FeatureModule.SEVERE_ALERTS) &&
                 OrderPackageParser.isPixelWeatherSevereAlert(sbn.packageName, title, body)
             ) {
+                val routeIntent = NotificationDeepLinkRouter.createRoutePendingIntent(
+                    context = applicationContext,
+                    routeKey = "severe_${sbn.packageName}",
+                    sbn = sbn
+                )
                 val res = publisher.publish(
                     LiveUpdateRequest(
                         module = FeatureModule.SEVERE_ALERTS,
@@ -130,28 +191,36 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                             summary = body.take(90),
                             expandedText = body
                         ),
-                        contentIntent = notif.contentIntent,
-                        sourceApp = sbn.packageName
+                        contentIntent = routeIntent,
+                        sourceApp = "Weather"
                     )
                 )
                 dismissOriginalIfEnabled(prefs, FeatureModule.SEVERE_ALERTS, sbn, res.posted)
                 return@launch
             }
 
-            // 4. #9 Google Tasks / Calendar reminder mirror
+            // 4. #9 Google Tasks / Calendar event & reminder mirror
             if (prefs.isEnabled(FeatureModule.UPCOMING) &&
                 OrderPackageParser.isReminderNotification(sbn.packageName, title, body)
             ) {
+                val routeIntent = NotificationDeepLinkRouter.createRoutePendingIntent(
+                    context = applicationContext,
+                    routeKey = "reminder_${sbn.packageName}",
+                    sbn = sbn
+                )
+                val chip = OrderPackageParser.classifyReminderChip(sbn.packageName, title, body)
+                val isCalendar = sbn.packageName == "com.google.android.calendar"
+                val fallbackBody = if (isCalendar) "Tap to view event" else "Tap to view reminder"
                 val res = publisher.publish(
                     LiveUpdateRequest(
                         module = FeatureModule.UPCOMING,
-                        notificationId = FeatureModule.UPCOMING.baseNotificationId + 2,
+                        notificationId = 1099,
                         dedupKey = "reminder_${sbn.key.hashCode()}",
-                        title = title.ifBlank { "Reminder" },
-                        shortChipText = "Task",
-                        template = LiveUpdateTemplate.Standard(body.ifBlank { "Tap to view reminder" }),
-                        contentIntent = notif.contentIntent,
-                        sourceApp = sbn.packageName
+                        title = title.ifBlank { if (chip == "B-day") "Birthday" else "Upcoming" },
+                        shortChipText = chip,
+                        template = LiveUpdateTemplate.Standard(body.ifBlank { fallbackBody }),
+                        contentIntent = routeIntent,
+                        sourceApp = if (isCalendar) "Calendar" else "Tasks"
                     )
                 )
                 dismissOriginalIfEnabled(prefs, FeatureModule.UPCOMING, sbn, res.posted)
@@ -167,12 +236,19 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                 val casePct = Regex("""Case\s*[:·]?\s*(\d{1,3})%""", RegexOption.IGNORE_CASE)
                     .find(body)?.groupValues?.get(1)?.toIntOrNull()
                 if (left != null || right != null || casePct != null) {
+                    val routeIntent = NotificationDeepLinkRouter.createRoutePendingIntent(
+                        context = applicationContext,
+                        routeKey = "companion_bt_${sbn.packageName}",
+                        sbn = sbn,
+                        fallbackSettingsAction = Settings.ACTION_BLUETOOTH_SETTINGS
+                    )
                     val posted = BluetoothMonitor.publishCompanionBatteryDetails(
                         context = applicationContext,
                         deviceName = title.ifBlank { "Earbuds" },
                         leftPct = left,
                         rightPct = right,
-                        casePct = casePct
+                        casePct = casePct,
+                        contentIntent = routeIntent
                     )
                     dismissOriginalIfEnabled(prefs, FeatureModule.CONNECTED_DEVICES, sbn, posted)
                 }
@@ -184,10 +260,9 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         publisher: LiveUpdatePublisher,
         sbn: StatusBarNotification,
         appName: String,
-        title: String,
-        body: String
+        input: NotificationClassificationInput
     ): Boolean {
-        val parsed = OrderPackageParser.parseFoodOrder(title, body) ?: return false
+        val parsed = LocalLlmNotificationClassifier.classifyFoodOrder(applicationContext, input) ?: return false
         val notifId = FeatureModule.FOOD_ORDERS.baseNotificationId + (sbn.packageName.hashCode() and 0x1F)
         val segments = listOf(
             ProgressSegmentSpec(25, 0xFF4C5CEB.toInt()),
@@ -206,6 +281,11 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             parsed.stage.chipFallback
         }
 
+        val routeIntent = NotificationDeepLinkRouter.createRoutePendingIntent(
+            context = applicationContext,
+            routeKey = "food_${sbn.packageName}",
+            sbn = sbn
+        )
         val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.FOOD_ORDERS,
@@ -220,7 +300,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                     segments = segments,
                     points = points
                 ),
-                contentIntent = sbn.notification.contentIntent,
+                contentIntent = routeIntent,
                 sourceApp = appName
             ),
             bypassDismissCheck = true
@@ -239,10 +319,9 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         publisher: LiveUpdatePublisher,
         sbn: StatusBarNotification,
         appName: String,
-        title: String,
-        body: String
+        input: NotificationClassificationInput
     ): Boolean {
-        val parsed = OrderPackageParser.parsePackageUpdate(title, body) ?: return false
+        val parsed = LocalLlmNotificationClassifier.classifyPackageUpdate(applicationContext, input) ?: return false
         val notifId = FeatureModule.PACKAGE_DELIVERY.baseNotificationId + (sbn.packageName.hashCode() and 0x1F)
         val segments = listOf(
             ProgressSegmentSpec(34, 0xFF4C5CEB.toInt()),
@@ -250,6 +329,11 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             ProgressSegmentSpec(33, 0xFF34A853.toInt())
         )
 
+        val routeIntent = NotificationDeepLinkRouter.createRoutePendingIntent(
+            context = applicationContext,
+            routeKey = "pkg_${sbn.packageName}",
+            sbn = sbn
+        )
         val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.PACKAGE_DELIVERY,
@@ -263,7 +347,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                     segments = segments,
                     points = listOf(ProgressPointSpec(34, 0xFF4C5CEB.toInt()), ProgressPointSpec(67, 0xFF2979FF.toInt()))
                 ),
-                contentIntent = sbn.notification.contentIntent,
+                contentIntent = routeIntent,
                 sourceApp = appName
             ),
             bypassDismissCheck = true
@@ -275,10 +359,10 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         publisher: LiveUpdatePublisher,
         sbn: StatusBarNotification,
         appName: String,
-        title: String,
-        body: String
+        fallbackTitle: String,
+        input: NotificationClassificationInput
     ): Boolean {
-        val parsed = OrderPackageParser.parseAirlineAlert(title, body) ?: return false
+        val parsed = LocalLlmNotificationClassifier.classifyAirlineAlert(applicationContext, input) ?: return false
         val metrics = buildList {
             parsed.gate?.let { add(LiveMetricItem("Gate", LiveMetricValue.TextVal(it))) }
             parsed.terminal?.let { add(LiveMetricItem("Term", LiveMetricValue.TextVal(it))) }
@@ -286,15 +370,20 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
         }.take(3)
 
         val chip = parsed.gate?.let { "G $it" } ?: parsed.flightNumber ?: "Flight"
+        val routeIntent = NotificationDeepLinkRouter.createRoutePendingIntent(
+            context = applicationContext,
+            routeKey = "airline_${sbn.packageName}",
+            sbn = sbn
+        )
         val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.TRAVEL,
                 dedupKey = "airline_${parsed.flightNumber ?: sbn.packageName}_${parsed.status}",
-                title = listOfNotNull(parsed.flightNumber, parsed.status).joinToString(" · ").ifBlank { title },
+                title = listOfNotNull(parsed.flightNumber, parsed.status).joinToString(" · ").ifBlank { fallbackTitle },
                 subText = appName,
                 shortChipText = chip,
                 template = LiveUpdateTemplate.Metric(metrics = metrics, criticalIndex = 0),
-                contentIntent = sbn.notification.contentIntent,
+                contentIntent = routeIntent,
                 sourceApp = appName
             ),
             bypassDismissCheck = true
@@ -323,6 +412,11 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
             }
         }
 
+        val routeIntent = NotificationDeepLinkRouter.createRoutePendingIntent(
+            context = applicationContext,
+            routeKey = "bedtime_${sbn.packageName}",
+            sbn = sbn
+        )
         val res = publisher.publish(
             LiveUpdateRequest(
                 module = FeatureModule.BEDTIME,
@@ -331,7 +425,7 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                 shortChipText = "${etaMin}m",
                 whenEpochMs = targetMs,
                 template = LiveUpdateTemplate.Metric(metrics = metrics, criticalIndex = 0),
-                contentIntent = sbn.notification.contentIntent,
+                contentIntent = routeIntent,
                 sourceApp = "Clock"
             )
         )

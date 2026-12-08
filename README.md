@@ -9,19 +9,20 @@ A Material 3 Expressive Android **Live Updates** app recreating Google Pixel's *
 - **Severe Weather Alerts** — Hybrid extreme weather alerts (Open-Meteo thresholds + Pixel Weather mirror + optional WeatherAPI.com key).
 - **Sports** — Live `ProgressStyle` match cards with full-color transparent team crests, club-colored half segments, global ESPN team search, and automatic all-competitions tracking for soccer clubs.
 - **Finance** — Custom ticker % move alerts and market close summaries via Yahoo Finance.
-- **Travel** — Calendar flight auto-detection, manual flight tracker, and airline notification mirroring.
-- **Upcoming** — Calendar countdowns, in-progress `ProgressStyle` event bars, and reminder mirroring.
-- **Food & Household Orders** — English & Arabic `NotificationListenerService` `ProgressStyle` Live Update promoter (with native Live Update deduplication and optional per-feature dismissal of original notifications).
-- **Package Delivery** — English & Arabic courier tracking promoter.
+- **Travel** — Calendar flight auto-detection, manual flight tracker, and on-device AI airline notification mirroring.
+- **Upcoming** — Direct `CalendarContract.Reminders` support (honoring each event's custom reminders like 1 day / 2 hours before, plus all-day birthdays), countdowns, in-progress `ProgressStyle` event bars, and Google Calendar/Tasks reminder mirroring.
+- **Food & Household Orders** — On-device **LiteRT-LM** AI classifier (**Gemma 4 E2B** / **Qwen3 0.6B**, 100% offline Apache 2.0) that understands English, Arabic, and Franco-Arabic order updates while ignoring promos and ads, promoted as `ProgressStyle` Live Updates with deep-link tap routing and optional dismissal of original notifications.
+- **Package Delivery** — On-device **LiteRT-LM** AI courier & shipment status promoter with deep-link tap routing.
 - **Bedtime** — Bedtime mirror, optional local schedule, and next alarm awareness.
 - **Connected Devices** — Bluetooth connect popup and persistent low-battery (≤20%) alert.
-- **Flashlight** — Live duration timer (`MetricStyle`) with lock-screen Turn Off, step `−`/`+` actions, and a lock-screen-accessible continuous brightness slider sheet with presets (uses `CameraManager.TorchCallback` without `CAMERA` permission).
+- **Flashlight** — Live duration timer (`MetricStyle`) with lock-screen Turn Off, step `−`/`+` actions, and a flash-free lock-screen-accessible continuous brightness slider sheet with presets (uses `CameraManager.TorchCallback` without `CAMERA` permission).
 
 ## Design & Security
 
-- **Material 3 Expressive** dynamic wallpaper theming (`MaterialExpressiveTheme` + `MotionScheme.expressive()`), borderless pill search bars and filter chips, true edge-to-edge scrolling with matching top/bottom fadeout gradient scrims, and native edge-aware predictive back animations.
+- **Material 3 Expressive** dynamic wallpaper theming (`MaterialExpressiveTheme` + `MotionScheme.expressive()`), geometric eye + sparkle adaptive icon, borderless pill search bars and filter chips, true edge-to-edge scrolling with matching top/bottom fadeout gradient scrims, and native edge-aware predictive back animations.
+- **On-Device Offline AI:** Powered by Google's **LiteRT-LM** inside Glance's own process with free, ungated Apache 2.0 models (**Gemma 4 E2B** and **Qwen3 0.6B**) or local `.litertlm` imports — zero cloud APIs, zero login, auto GPU → CPU fallback, and automatic idle unloading.
 - **Android Advanced Protection Mode compatible:** Zero `AccessibilityService`, zero `SYSTEM_ALERT_WINDOW`, zero `CAMERA`, zero `READ_SMS`, strict HTTPS-only (`usesCleartextTraffic="false"` + `network_security_config.xml`), and standalone operation even without Notification Access.
-- **No Defaults:** Every module toggle, watchlist, and app picker starts empty on fresh install.
+- **No Defaults:** Every module toggle, watchlist, app picker, and on-device AI model starts empty/off on fresh install.
 
 ## Building
 

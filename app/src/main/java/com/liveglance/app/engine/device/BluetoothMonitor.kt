@@ -24,6 +24,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import java.util.concurrent.atomic.AtomicLong
 
 object BluetoothMonitor {
     private const val ACTION_BATTERY_LEVEL_CHANGED =
@@ -34,7 +35,9 @@ object BluetoothMonitor {
     private const val CONNECT_POPUP_DURATION_MS = 45_000L
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val connectionGeneration = AtomicLong(0L)
     @Volatile private var batteryReceiver: BroadcastReceiver? = null
+    @Volatile private var pendingConnectJob: Job? = null
     @Volatile private var autoDismissJob: Job? = null
 
     fun registerBatteryReceiver(context: Context) {
@@ -79,6 +82,8 @@ object BluetoothMonitor {
 
         val deviceName = device.name?.takeIf { it.isNotBlank() } ?: "Bluetooth device"
         if (!connected) {
+            connectionGeneration.incrementAndGet()
+            pendingConnectJob?.cancel()
             autoDismissJob?.cancel()
             LiveUpdatePublisher(appContext).cancelModule(FeatureModule.CONNECTED_DEVICES)
             return
@@ -97,9 +102,12 @@ object BluetoothMonitor {
         overrideName: String? = null
     ) {
         val appContext = context.applicationContext
-        scope.launch {
-            val settings = PreferencesStore(appContext).currentSettings()
+        val expectedGen = connectionGeneration.incrementAndGet()
+        pendingConnectJob?.cancel()
+        pendingConnectJob = scope.launch {
+            val settings = PreferencesStore(appContext).fastCurrentSettings()
             if (!settings.isEnabled(FeatureModule.CONNECTED_DEVICES)) return@launch
+            if (connectionGeneration.get() != expectedGen) return@launch
 
             val name = overrideName ?: if (ContextCompat.checkSelfPermission(
                     appContext,
@@ -113,8 +121,9 @@ object BluetoothMonitor {
 
             val isLow = batteryPercent != null && batteryPercent in 1..LOW_BATTERY_THRESHOLD
             if (!justConnected && !isLow) return@launch
+            if (connectionGeneration.get() != expectedGen) return@launch
 
-            publishDeviceCard(
+            val posted = publishDeviceCard(
                 context = appContext,
                 deviceName = name,
                 batteryPercent = batteryPercent,
@@ -122,6 +131,9 @@ object BluetoothMonitor {
                 isLowBattery = isLow,
                 autoDismissAfterMs = if (isLow) null else CONNECT_POPUP_DURATION_MS
             )
+            if (posted && connectionGeneration.get() != expectedGen) {
+                LiveUpdatePublisher(appContext).cancelModule(FeatureModule.CONNECTED_DEVICES)
+            }
         }
     }
 
@@ -130,7 +142,8 @@ object BluetoothMonitor {
         deviceName: String,
         leftPct: Int?,
         rightPct: Int?,
-        casePct: Int?
+        casePct: Int?,
+        contentIntent: PendingIntent? = null
     ): Boolean {
         val minBud = listOfNotNull(leftPct, rightPct).minOrNull()
         val isLow = minBud != null && minBud <= LOW_BATTERY_THRESHOLD
@@ -145,7 +158,8 @@ object BluetoothMonitor {
             batteryPercent = minBud ?: casePct,
             subMetrics = metrics,
             isLowBattery = isLow,
-            autoDismissAfterMs = if (isLow) null else CONNECT_POPUP_DURATION_MS
+            autoDismissAfterMs = if (isLow) null else CONNECT_POPUP_DURATION_MS,
+            customContentIntent = contentIntent
         )
     }
 
@@ -155,9 +169,10 @@ object BluetoothMonitor {
         batteryPercent: Int?,
         subMetrics: List<LiveMetricItem>,
         isLowBattery: Boolean,
-        autoDismissAfterMs: Long?
+        autoDismissAfterMs: Long?,
+        customContentIntent: PendingIntent? = null
     ): Boolean {
-        val btSettingsPi = PendingIntent.getActivity(
+        val btSettingsPi = customContentIntent ?: PendingIntent.getActivity(
             context,
             2101,
             Intent(Settings.ACTION_BLUETOOTH_SETTINGS).apply {

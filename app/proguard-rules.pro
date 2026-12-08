@@ -32,3 +32,9 @@
 -dontwarn org.conscrypt.**
 -dontwarn org.bouncycastle.**
 -dontwarn org.openjsse.**
+
+# LiteRT-LM (JNI callbacks & internal Gson serialization)
+-keep class com.google.ai.edge.litertlm.** { *; }
+-dontwarn com.google.ai.edge.litertlm.**
+-keep class com.google.gson.** { *; }
+-dontwarn com.google.gson.**

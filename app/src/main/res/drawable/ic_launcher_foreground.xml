@@ -6,59 +6,84 @@
     android:viewportWidth="108"
     android:viewportHeight="108">
 
-    <!-- Lower-right Indigo Live Update card -->
-    <path android:pathData="M46,45H69A10,10 0 0,1 79,55V66A10,10 0 0,1 69,76H46A10,10 0 0,1 36,66V55A10,10 0 0,1 46,45Z">
+    <!-- Center deep cobalt iris disc -->
+    <path android:pathData="M54,42.8A11.2,11.2 0 1,0 54,65.2A11.2,11.2 0 1,0 54,42.8Z">
         <aapt:attr name="android:fillColor">
             <gradient
-                android:endX="79"
-                android:endY="76"
-                android:startX="36"
-                android:startY="45"
+                android:endX="65.2"
+                android:endY="65.2"
+                android:startX="42.8"
+                android:startY="42.8"
                 android:type="linear">
-                <item android:color="#FF3568F4" android:offset="0.0" />
-                <item android:color="#FF1A3BA8" android:offset="1.0" />
+                <item android:color="#FF2F66F5" android:offset="0.0" />
+                <item android:color="#FF173BA3" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Upper-left luminous Google Blue live status pill -->
-    <path android:pathData="M41,31H58A12,12 0 0,1 70,43A12,12 0 0,1 58,55H41A12,12 0 0,1 29,43A12,12 0 0,1 41,31Z">
-        <aapt:attr name="android:fillColor">
+    <!-- Left-pointing Google Blue interlocking eye ribbon -->
+    <path
+        android:pathData="M27,54C34.2,41.2 43.4,37.8 54,37.8A16.2,16.2 0 0,1 54,70.2C43.4,70.2 34.2,66.8 27,54Z"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.2">
+        <aapt:attr name="android:strokeColor">
             <gradient
-                android:endX="70"
-                android:endY="55"
-                android:startX="29"
-                android:startY="31"
+                android:endX="70.2"
+                android:endY="70.2"
+                android:startX="27"
+                android:startY="37.8"
                 android:type="linear">
-                <item android:color="#FF76BEFF" android:offset="0.0" />
-                <item android:color="#FF4285F4" android:offset="0.50" />
-                <item android:color="#FF2960F5" android:offset="1.0" />
+                <item android:color="#FF4B8BFF" android:offset="0.0" />
+                <item android:color="#FF2252D8" android:offset="1.0" />
             </gradient>
         </aapt:attr>
     </path>
 
-    <!-- Signature Google tonal overlap clipped cleanly to the live pill -->
+    <!-- Right-pointing Sky Cyan interlocking eye ribbon (passes over blue at top) -->
+    <path
+        android:pathData="M81,54C73.8,66.8 64.6,70.2 54,70.2A16.2,16.2 0 0,1 54,37.8C64.6,37.8 73.8,41.2 81,54Z"
+        android:strokeLineCap="round"
+        android:strokeLineJoin="round"
+        android:strokeWidth="5.2">
+        <aapt:attr name="android:strokeColor">
+            <gradient
+                android:endX="81"
+                android:endY="70.2"
+                android:startX="37.8"
+                android:startY="37.8"
+                android:type="linear">
+                <item android:color="#FF76DDFF" android:offset="0.0" />
+                <item android:color="#FF389DFF" android:offset="1.0" />
+            </gradient>
+        </aapt:attr>
+    </path>
+
+    <!-- Lower weave: Google Blue passes over Sky Cyan cleanly at the bottom -->
     <group>
-        <clip-path android:pathData="M41,31H58A12,12 0 0,1 70,43A12,12 0 0,1 58,55H41A12,12 0 0,1 29,43A12,12 0 0,1 41,31Z" />
+        <clip-path android:pathData="M42,54H75V76H42Z" />
         <path
-            android:fillColor="#FF16328E"
-            android:pathData="M46,45H69A10,10 0 0,1 79,55V66A10,10 0 0,1 69,76H46A10,10 0 0,1 36,66V55A10,10 0 0,1 46,45Z" />
+            android:pathData="M27,54C34.2,41.2 43.4,37.8 54,37.8A16.2,16.2 0 0,1 54,70.2C43.4,70.2 34.2,66.8 27,54Z"
+            android:strokeLineCap="round"
+            android:strokeLineJoin="round"
+            android:strokeWidth="5.2">
+            <aapt:attr name="android:strokeColor">
+                <gradient
+                    android:endX="70.2"
+                    android:endY="70.2"
+                    android:startX="27"
+                    android:startY="37.8"
+                    android:type="linear">
+                    <item android:color="#FF4B8BFF" android:offset="0.0" />
+                    <item android:color="#FF2252D8" android:offset="1.0" />
+                </gradient>
+            </aapt:attr>
+        </path>
     </group>
 
-    <!-- Soft white live pulse halo + crisp core dot inside the upper pill -->
-    <path
-        android:fillColor="#52FFFFFF"
-        android:pathData="M41,36.8A6.2,6.2 0 1,0 41,49.2A6.2,6.2 0 1,0 41,36.8Z" />
+    <!-- Crisp white 4-point sparkle iris -->
     <path
         android:fillColor="#FFFFFFFF"
-        android:pathData="M41,39.4A3.6,3.6 0 1,0 41,46.6A3.6,3.6 0 1,0 41,39.4Z" />
-
-    <!-- Two-tone live progress bar track & active fill inside the lower card -->
-    <path
-        android:fillColor="#7388B4FF"
-        android:pathData="M46.5,61.5H67.5A2.5,2.5 0 0,1 70,64A2.5,2.5 0 0,1 67.5,66.5H46.5A2.5,2.5 0 0,1 44,64A2.5,2.5 0 0,1 46.5,61.5Z" />
-    <path
-        android:fillColor="#FFFFFFFF"
-        android:pathData="M46.5,61.5H57.5A2.5,2.5 0 0,1 60,64A2.5,2.5 0 0,1 57.5,66.5H46.5A2.5,2.5 0 0,1 44,64A2.5,2.5 0 0,1 46.5,61.5Z" />
+        android:pathData="M54,46.4C54.55,51.4 56.6,53.45 61.6,54C56.6,54.55 54.55,56.6 54,61.6C53.45,56.6 51.4,54.55 46.4,54C51.4,53.45 53.45,51.4 54,46.4Z" />
 
 </vector>

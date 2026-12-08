@@ -39,94 +39,18 @@ data class ParsedAirlineAlert(
     val summary: String
 )
 
+/**
+ * Shared domain types for Live Update notification rendering plus lightweight helpers
+ * for fixed Google system-app mirrors (Clock Bedtime, Pixel Weather, Calendar/Tasks).
+ *
+ * Watched third-party app notifications (Food, Packages, Airlines) are classified
+ * exclusively by the on-device LiteRT-LM LLM in [com.liveglance.app.engine.ai.LocalLlmNotificationClassifier].
+ */
 object OrderPackageParser {
 
     private val ETA_MINUTES_EN = Regex("""\b(\d{1,3})\s*(?:min|mins|minute|minutes|m)\b""", RegexOption.IGNORE_CASE)
     private val ETA_MINUTES_AR = Regex("""(?:خلال|بعد|في\s*غضون)?\s*(\d{1,3})\s*(?:دقيقة|دقائق|دقيقتين|د)""")
     private val ETA_CLOCK_TIME = Regex("""\b(\d{1,2}):(\d{2})\s*(AM|PM|am|pm)?\b""")
-    private val FLIGHT_CODE_REGEX = Regex("""\b([A-Z]{2})\s?(\d{2,4})\b""")
-    private val GATE_REGEX = Regex("""\b(?:gate|بوابة)\s*[:#]?\s*([A-Z]?\d{1,3}[A-Z]?)\b""", RegexOption.IGNORE_CASE)
-    private val TERMINAL_REGEX = Regex("""\b(?:terminal|تيرمينال|صالة)\s*[:#]?\s*([A-Z0-9]{1,3})\b""", RegexOption.IGNORE_CASE)
-
-    fun parseFoodOrder(
-        title: String,
-        body: String,
-        nowMs: Long = System.currentTimeMillis()
-    ): ParsedFoodOrder? {
-        val combined = "$title $body".trim()
-        if (combined.isBlank()) return null
-        val lower = combined.lowercase()
-
-        val stage = when {
-            containsAny(lower, "delivered", "enjoy your meal", "order completed", "تم التسليم", "تم توصيل", "بالهنا") ->
-                FoodStage.DELIVERED
-            containsAny(lower, "arriving", "at your door", "outside", "almost there", "وصل المندوب", "عند الباب", "على وشك الوصول") ->
-                FoodStage.ARRIVING
-            containsAny(lower, "on the way", "on its way", "picked up", "out for delivery", "heading to you", "driver", "courier", "في الطريق", "خرج للتوصيل", "المندوب في طريقه") ->
-                FoodStage.ON_THE_WAY
-            containsAny(lower, "preparing", "being prepared", "kitchen", "packing", "packing your", "جاري التحضير", "قيد التحضير", "يتم تجهيز") ->
-                FoodStage.PREPARING
-            containsAny(lower, "order confirmed", "confirmed", "accepted", "order placed", "order received", "تم تأكيد", "تم قبول الطلب", "تم استلام طلبك") ->
-                FoodStage.CONFIRMED
-            else -> return null
-        }
-
-        val etaMinutes = extractEtaMinutes(combined, nowMs)
-        val etaEpochMs = etaMinutes?.let { nowMs + it * 60_000L }
-        val summary = body.ifBlank { title }.take(140)
-        return ParsedFoodOrder(stage = stage, etaEpochMs = etaEpochMs, etaMinutes = etaMinutes, summary = summary)
-    }
-
-    fun parsePackageUpdate(title: String, body: String): ParsedPackageUpdate? {
-        val combined = "$title $body".trim()
-        if (combined.isBlank()) return null
-        val lower = combined.lowercase()
-
-        val stage = when {
-            containsAny(lower, "delivered", "left at", "handed to", "collected", "تم التسليم", "تم توصيل الشحنة") ->
-                PackageStage.DELIVERED
-            containsAny(lower, "ready for pickup", "ready for collection", "pickup locker", "جاهز للاستلام") ->
-                PackageStage.READY_FOR_PICKUP
-            containsAny(lower, "out for delivery", "arriving today", "with courier", "delivering today", "خارج للتوصيل", "سيصل اليوم", "مع المندوب") ->
-                PackageStage.OUT_FOR_DELIVERY
-            containsAny(lower, "shipped", "dispatched", "in transit", "shipment", "package", "parcel", "تم الشحن", "شحنتك") ->
-                PackageStage.SHIPPED
-            else -> return null
-        }
-
-        return ParsedPackageUpdate(stage = stage, summary = body.ifBlank { title }.take(140))
-    }
-
-    fun parseAirlineAlert(title: String, body: String): ParsedAirlineAlert? {
-        val combined = "$title $body".trim()
-        if (combined.isBlank()) return null
-        val lower = combined.lowercase()
-        val looksLikeFlight = containsAny(
-            lower,
-            "boarding", "gate", "flight", "delayed", "terminal", "check-in", "depart", "رحلة", "بوابة", "صعود"
-        )
-        if (!looksLikeFlight) return null
-
-        val flightCode = FLIGHT_CODE_REGEX.find(combined)?.let { m ->
-            "${m.groupValues[1]}${m.groupValues[2]}"
-        }
-        val gate = GATE_REGEX.find(combined)?.groupValues?.getOrNull(1)
-        val terminal = TERMINAL_REGEX.find(combined)?.groupValues?.getOrNull(1)
-        val status = when {
-            containsAny(lower, "boarding", "صعود") -> "Boarding"
-            containsAny(lower, "delayed", "تأخير") -> "Delayed"
-            containsAny(lower, "cancelled", "canceled", "ملغاة") -> "Cancelled"
-            containsAny(lower, "gate change", "new gate") -> "Gate Change"
-            else -> "Flight Update"
-        }
-        return ParsedAirlineAlert(
-            flightNumber = flightCode,
-            gate = gate,
-            terminal = terminal,
-            status = status,
-            summary = body.ifBlank { title }.take(140)
-        )
-    }
 
     fun isClockBedtimeNotification(packageName: String, title: String, body: String): Boolean {
         if (packageName != "com.google.android.deskclock") return false
@@ -149,6 +73,37 @@ object OrderPackageParser {
         val isTaskPkg = packageName == "com.google.android.apps.tasks" ||
             packageName == "com.google.android.calendar"
         return isTaskPkg && (title.isNotBlank() || body.isNotBlank())
+    }
+
+    fun classifyReminderChip(
+        packageName: String,
+        title: String,
+        body: String,
+        nowMs: Long = System.currentTimeMillis()
+    ): String {
+        val combined = "$title $body"
+        val lower = combined.lowercase()
+
+        if (containsAny(lower, "birthday", "b-day", "bday", "عيد ميلاد")) {
+            return "B-day"
+        }
+
+        val etaMin = extractEtaMinutes(combined, nowMs)
+        if (etaMin != null) {
+            return if (etaMin >= 60) "${etaMin / 60}h${etaMin % 60}m".take(7) else "${etaMin}m"
+        }
+
+        if (packageName == "com.google.android.apps.tasks" ||
+            containsAny(lower, "task", "to-do", "todo", "مهمة")
+        ) {
+            return "Task"
+        }
+
+        if (containsAny(lower, "all day", "all-day", "today", "اليوم")) {
+            return "Today"
+        }
+
+        return if (packageName == "com.google.android.calendar") "Event" else "Remind"
     }
 
     fun extractEtaMinutes(text: String, nowMs: Long = System.currentTimeMillis()): Int? {

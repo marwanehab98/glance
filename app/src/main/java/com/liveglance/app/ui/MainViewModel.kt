@@ -24,7 +24,17 @@ import com.liveglance.app.core.liveupdate.ProgressSegmentSpec
 import com.liveglance.app.core.liveupdate.PublishResult
 import com.liveglance.app.core.liveupdate.SystemReadiness
 import com.liveglance.app.core.liveupdate.SystemStatusHelper
+import android.net.Uri
 import com.liveglance.app.engine.EngineScheduler
+import com.liveglance.app.engine.ai.InstalledLlmModel
+import com.liveglance.app.engine.ai.LlmBackendPreference
+import com.liveglance.app.engine.ai.LlmClassificationResult
+import com.liveglance.app.engine.ai.LlmDownloadState
+import com.liveglance.app.engine.ai.LlmEngineStatus
+import com.liveglance.app.engine.ai.LocalLlmModelManager
+import com.liveglance.app.engine.ai.LocalLlmModelSpec
+import com.liveglance.app.engine.ai.LocalLlmNotificationClassifier
+import com.liveglance.app.engine.ai.NotificationClassificationInput
 import com.liveglance.app.engine.finance.YahooFinanceClient
 import com.liveglance.app.engine.finance.YahooSearchQuote
 import com.liveglance.app.engine.sports.EspnClient
@@ -72,6 +82,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     val activeLogs: StateFlow<List<ActivityLogEntity>> = db.activityLogDao().observeActive()
         .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
 
+    val installedLlmModels: StateFlow<List<InstalledLlmModel>> = LocalLlmModelManager.installedModels
+    val llmDownloadState: StateFlow<LlmDownloadState> = LocalLlmModelManager.downloadState
+    val llmEngineStatus: StateFlow<LlmEngineStatus> = LocalLlmNotificationClassifier.engineStatus
+
+    private val _llmTestResult = MutableStateFlow<LlmClassificationResult?>(null)
+    val llmTestResult: StateFlow<LlmClassificationResult?> = _llmTestResult.asStateFlow()
+
+    private val _isTestingLlm = MutableStateFlow(false)
+    val isTestingLlm: StateFlow<Boolean> = _isTestingLlm.asStateFlow()
+
     private val _readiness = MutableStateFlow(SystemStatusHelper.checkReadiness(appContext))
     val readiness: StateFlow<SystemReadiness> = _readiness.asStateFlow()
 
@@ -93,12 +113,16 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
     private var sportsSearchJob: Job? = null
     private var leagueLoadJob: Job? = null
     private var tickerSearchJob: Job? = null
+    private var llmTestJob: Job? = null
 
     private val _statusBanner = MutableStateFlow<String?>(null)
     val statusBanner: StateFlow<String?> = _statusBanner.asStateFlow()
 
     init {
         migrateSoccerTeamsToAllCompetitions()
+        viewModelScope.launch(Dispatchers.IO) {
+            LocalLlmModelManager.refreshInstalled(appContext)
+        }
     }
 
     private fun migrateSoccerTeamsToAllCompetitions() {
@@ -501,6 +525,106 @@ class MainViewModel(application: Application) : AndroidViewModel(application) {
                 "Posted $style · Promotable=${result.promotableCharacteristics} · SystemAllowed=${result.systemAllowsPromotion}"
             } else {
                 "Skipped: ${result.skippedReason}"
+            }
+        }
+    }
+
+    // On-device LiteRT-LM AI model management
+    fun refreshLlmModels() {
+        viewModelScope.launch(Dispatchers.IO) {
+            LocalLlmModelManager.refreshInstalled(appContext)
+        }
+    }
+
+    fun downloadLlmModel(spec: LocalLlmModelSpec) {
+        LocalLlmModelManager.clearDownloadError()
+        LocalLlmModelManager.startDownload(appContext, spec)
+    }
+
+    fun cancelLlmDownload() {
+        LocalLlmModelManager.cancelDownload()
+    }
+
+    fun importLlmModel(uri: Uri) {
+        LocalLlmModelManager.clearDownloadError()
+        LocalLlmModelManager.importLocalModel(appContext, uri) { result ->
+            result.onSuccess { imported ->
+                _statusBanner.value = "Imported ${imported.displayName}"
+            }.onFailure { err ->
+                _statusBanner.value = err.message ?: "Model import failed"
+            }
+        }
+    }
+
+    fun selectLlmModel(modelId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.setSelectedLlmModelId(modelId)
+            LocalLlmNotificationClassifier.unload()
+        }
+    }
+
+    fun deleteLlmModel(modelId: String) {
+        viewModelScope.launch(Dispatchers.IO) {
+            LocalLlmModelManager.deleteModel(appContext, modelId)
+            _statusBanner.value = "Removed model from storage"
+        }
+    }
+
+    fun setLlmBackendPreference(pref: LlmBackendPreference) {
+        viewModelScope.launch(Dispatchers.IO) {
+            prefs.setLlmBackendPreference(pref.key)
+            LocalLlmNotificationClassifier.unload()
+        }
+    }
+
+    fun warmUpLlm() {
+        viewModelScope.launch(Dispatchers.IO) {
+            val ok = LocalLlmNotificationClassifier.warmUp(appContext)
+            _statusBanner.value = if (ok) {
+                "On-device AI model loaded and ready"
+            } else {
+                "Could not load model — check downloaded file or switch to CPU"
+            }
+        }
+    }
+
+    fun unloadLlm() {
+        viewModelScope.launch(Dispatchers.IO) {
+            LocalLlmNotificationClassifier.unload()
+            _statusBanner.value = "Unloaded AI model from memory"
+        }
+    }
+
+    fun runLlmTestClassification(
+        category: String,
+        appName: String,
+        title: String,
+        body: String,
+        channelName: String = "",
+        hasBigPicture: Boolean = false
+    ) {
+        llmTestJob?.cancel()
+        llmTestJob = viewModelScope.launch(Dispatchers.IO) {
+            _isTestingLlm.value = true
+            _llmTestResult.value = null
+            try {
+                val res = LocalLlmNotificationClassifier.classify(
+                    context = appContext,
+                    input = NotificationClassificationInput(
+                        category = category,
+                        appName = appName.ifBlank { "TestApp" },
+                        title = title,
+                        body = body,
+                        channelName = channelName.takeIf { it.isNotBlank() },
+                        hasBigPicture = hasBigPicture
+                    )
+                )
+                _llmTestResult.value = res
+                if (res == null) {
+                    _statusBanner.value = "Download and select Gemma 4 or Qwen3 first"
+                }
+            } finally {
+                _isTestingLlm.value = false
             }
         }
     }
