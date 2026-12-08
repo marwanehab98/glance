@@ -108,8 +108,13 @@ data class NotificationClassificationInput(
     val channelId: String? = null,
     val hasBigPicture: Boolean = false,
     val hasProgress: Boolean = false,
-    val isOngoing: Boolean = false
+    val isOngoing: Boolean = false,
+    /** Source package (or a `sandbox:` namespace); blank disables learned-rule caching for this input. */
+    val packageName: String = ""
 )
+
+/** Where a classification verdict came from: the on-device LLM or a learned rule-cache template. */
+enum class ClassificationSource { LLM, RULE_CACHE }
 
 @Immutable
 data class LlmClassificationResult(
@@ -123,7 +128,14 @@ data class LlmClassificationResult(
     val reason: String,
     val latencyMs: Long = 0L,
     val backendUsed: String = "",
-    val rawOutput: String = ""
+    val rawOutput: String = "",
+    val source: ClassificationSource = ClassificationSource.LLM,
+    /** LLM-proposed (or matched / learned) placeholder template for the notification title. */
+    val titleTemplate: String? = null,
+    /** LLM-proposed (or matched / learned) placeholder template for the notification body. */
+    val bodyTemplate: String? = null,
+    val matchedRuleId: Long? = null,
+    val learnedRuleSaved: Boolean = false
 )
 
 fun formatBytes(bytes: Long): String {

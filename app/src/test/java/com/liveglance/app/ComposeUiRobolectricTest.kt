@@ -12,6 +12,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.test.assertIsDisplayed
+import androidx.compose.ui.test.isToggleable
 import androidx.compose.ui.test.hasSetTextAction
 import androidx.compose.ui.test.junit4.v2.createComposeRule
 import androidx.compose.ui.test.onNodeWithContentDescription
@@ -22,7 +23,10 @@ import androidx.compose.ui.test.performTextInput
 import androidx.compose.ui.unit.dp
 import com.liveglance.app.core.data.AppSettings
 import com.liveglance.app.core.data.FeatureModule
+import com.liveglance.app.core.data.WatchedAppCategory
 import com.liveglance.app.core.liveupdate.SystemReadiness
+import com.liveglance.app.engine.ai.ClassificationSource
+import com.liveglance.app.engine.ai.LlmClassificationResult
 import com.liveglance.app.engine.device.TorchState
 import com.liveglance.app.ui.components.ExpressiveSearchBar
 import com.liveglance.app.ui.components.FloatingExpressiveNavDock
@@ -31,17 +35,22 @@ import com.liveglance.app.ui.components.MainTab
 import com.liveglance.app.ui.model.ActivityLogUi
 import com.liveglance.app.ui.model.HomeModuleCounts
 import com.liveglance.app.ui.model.LoadError
+import com.liveglance.app.ui.model.NotificationRuleUi
+import com.liveglance.app.ui.model.RuleCacheSummary
 import com.liveglance.app.ui.screens.ActivityFilter
 import com.liveglance.app.ui.screens.ActivityScreen
 import com.liveglance.app.ui.screens.FinanceConfigScreen
 import com.liveglance.app.ui.screens.FlashlightBrightnessSheetContent
 import com.liveglance.app.ui.screens.FlightTrackerScreen
 import com.liveglance.app.ui.screens.HomeScreen
+import com.liveglance.app.ui.screens.LearnedRuleFilter
+import com.liveglance.app.ui.screens.LearnedRulesScreen
 import com.liveglance.app.ui.screens.LocalAiModelScreen
 import com.liveglance.app.ui.screens.SettingsScreen
 import com.liveglance.app.ui.screens.SportsConfigScreen
 import com.liveglance.app.ui.screens.TestParserScreen
 import com.liveglance.app.ui.screens.WatchedAppsScreen
+import com.liveglance.app.ui.screens.filterLearnedRules
 import com.liveglance.app.ui.theme.LiveGlanceTheme
 import com.liveglance.app.ui.theme.glanceCardBackground
 import org.junit.Assert.assertEquals
@@ -399,5 +408,241 @@ class ComposeUiRobolectricTest {
             }
         }
         icons.keys.forEach { name -> composeRule.onNodeWithContentDescription(name).assertExists() }
+    }
+
+    private fun ruleUi(
+        id: Long,
+        appName: String,
+        category: WatchedAppCategory,
+        live: Boolean,
+        body: String,
+        packageName: String = "com.example.${appName.lowercase()}",
+        hits: Long = 0
+    ) = NotificationRuleUi(
+        id = id,
+        packageName = packageName,
+        appName = appName,
+        category = category,
+        isLiveUpdate = live,
+        stage = when {
+            !live -> "NONE"
+            category == WatchedAppCategory.AIRLINE -> "BOARDING"
+            else -> "ON_THE_WAY"
+        },
+        titleTemplate = appName,
+        bodyTemplate = body,
+        channelId = "order_updates",
+        source = if (id % 2L == 0L) "DETERMINISTIC" else "LLM_TEMPLATE",
+        modelId = "gemma-4-e2b",
+        sampleTitle = appName,
+        sampleBody = body.replace("{eta}", "15"),
+        enabled = true,
+        hitCount = hits,
+        createdAtMs = 1_700_000_000_000L,
+        lastMatchedAtMs = 0L
+    )
+
+    private val sampleRules = listOf(
+        ruleUi(1, "Instashop", WatchedAppCategory.FOOD, live = true, body = "Courier arrives in {eta} min", packageName = "sandbox:instashop", hits = 7),
+        ruleUi(2, "talabat", WatchedAppCategory.FOOD, live = false, body = "Get EGP {number} off on talabat Mart", hits = 4),
+        ruleUi(3, "EgyptAir", WatchedAppCategory.AIRLINE, live = true, body = "Now boarding at Gate {gate}", hits = 1)
+    )
+
+    @Test
+    fun learnedRuleFilterMatchesVerdictCategoryAndSearchText() {
+        assertEquals(listOf(1L, 2L, 3L), filterLearnedRules(sampleRules, LearnedRuleFilter.ALL, "").map { it.id })
+        assertEquals(listOf(1L, 3L), filterLearnedRules(sampleRules, LearnedRuleFilter.LIVE, "").map { it.id })
+        assertEquals(listOf(2L), filterLearnedRules(sampleRules, LearnedRuleFilter.IGNORED, "").map { it.id })
+        assertEquals(listOf(3L), filterLearnedRules(sampleRules, LearnedRuleFilter.AIRLINE, "").map { it.id })
+        assertTrue(filterLearnedRules(sampleRules, LearnedRuleFilter.PACKAGE, "").isEmpty())
+        assertEquals(listOf(2L), filterLearnedRules(sampleRules, LearnedRuleFilter.FOOD, "egp").map { it.id })
+        assertEquals(listOf(1L), filterLearnedRules(sampleRules, LearnedRuleFilter.ALL, "sandbox:").map { it.id })
+        assertEquals(listOf(3L), filterLearnedRules(sampleRules, LearnedRuleFilter.ALL, "gate").map { it.id })
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1600dp")
+    fun learnedRulesScreenRendersFiltersTogglesDeletesAndClearsRules() {
+        var cacheToggle: Boolean? = null
+        var toggledRule: Pair<Long, Boolean>? = null
+        var deletedRule: Long? = null
+        var cleared = false
+        composeRule.setContent {
+            LiveGlanceTheme(dynamicColor = false) {
+                LearnedRulesScreen(
+                    rules = sampleRules,
+                    ruleCacheEnabled = true,
+                    onToggleRuleCache = { cacheToggle = it },
+                    onToggleRule = { id, enabled -> toggledRule = id to enabled },
+                    onDeleteRule = { deletedRule = it },
+                    onClearAll = { cleared = true },
+                    onBack = {}
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("3 learned rules").assertIsDisplayed()
+        composeRule.onNodeWithText("12 instant matches saved AI wake-ups").assertIsDisplayed()
+        composeRule.onNodeWithText("Courier arrives in {eta} min").assertIsDisplayed()
+        composeRule.onNodeWithText("Sandbox").assertIsDisplayed()
+        composeRule.onNodeWithText("7 hits").assertIsDisplayed()
+        composeRule.onNodeWithText("1 hit").assertIsDisplayed()
+        composeRule.onNodeWithText("Live update · ON_THE_WAY").assertIsDisplayed()
+
+        // Filter chips narrow the list
+        composeRule.onNodeWithText("Ignored").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Get EGP {number} off on talabat Mart").assertIsDisplayed()
+        composeRule.onNodeWithText("Courier arrives in {eta} min").assertDoesNotExist()
+        composeRule.onNodeWithText("All").performClick()
+        composeRule.waitForIdle()
+
+        // Search narrows the list
+        composeRule.onNode(hasSetTextAction()).performTextInput("boarding")
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("Now boarding at Gate {gate}").assertIsDisplayed()
+        composeRule.onNodeWithText("Get EGP {number} off on talabat Mart").assertDoesNotExist()
+        composeRule.onNode(hasSetTextAction()).performTextClearance()
+        composeRule.waitForIdle()
+
+        // Expanding a rule reveals provenance, the per-rule switch and delete
+        composeRule.onNodeWithText("Courier arrives in {eta} min").performClick()
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("AI template · Model · gemma-4-e2b · Channel · order_updates").assertIsDisplayed()
+        composeRule.onNodeWithText("Original · Instashop\nCourier arrives in 15 min").assertIsDisplayed()
+        composeRule.onAllNodes(isToggleable())[1].performClick()
+        assertEquals(1L to false, toggledRule)
+        composeRule.onNodeWithContentDescription("Delete rule").performClick()
+        assertEquals(1L, deletedRule)
+
+        // Master cache switch
+        composeRule.onAllNodes(isToggleable())[0].performClick()
+        assertEquals(false, cacheToggle)
+
+        // Clear all requires confirmation
+        composeRule.onNodeWithText("Clear all").performClick()
+        composeRule.onNodeWithText("Clear all learned rules?").assertIsDisplayed()
+        composeRule.onNodeWithText("Clear").performClick()
+        assertTrue(cleared)
+    }
+
+    @Test
+    fun learnedRulesScreenShowsEmptyState() {
+        composeRule.setContent {
+            LiveGlanceTheme(dynamicColor = false) {
+                LearnedRulesScreen(
+                    rules = emptyList(),
+                    ruleCacheEnabled = false,
+                    onToggleRuleCache = {},
+                    onToggleRule = { _, _ -> },
+                    onDeleteRule = {},
+                    onClearAll = {},
+                    onBack = {}
+                )
+            }
+        }
+        composeRule.onNodeWithText("0 learned rules").assertIsDisplayed()
+        composeRule.onNodeWithText("No learned rules yet").assertIsDisplayed()
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1600dp")
+    fun localAiModelScreenTogglesRuleCacheAndOpensLearnedRules() {
+        var cacheToggle: Boolean? = null
+        var openedRules = false
+        composeRule.setContent {
+            LiveGlanceTheme(dynamicColor = false) {
+                LocalAiModelScreen(
+                    selectedModelId = "",
+                    backendPreference = com.liveglance.app.engine.ai.LlmBackendPreference.AUTO,
+                    installedModels = emptyList(),
+                    downloadState = com.liveglance.app.engine.ai.LlmDownloadState.Idle,
+                    engineStatus = com.liveglance.app.engine.ai.LlmEngineStatus.Unloaded,
+                    onRefreshInstalled = {},
+                    onDownloadPreset = {},
+                    onCancelDownload = {},
+                    onImportLocalFile = {},
+                    onSelectModel = {},
+                    onDeleteModel = {},
+                    onSelectBackend = {},
+                    onWarmUp = {},
+                    onUnload = {},
+                    onOpenSandbox = {},
+                    onBack = {},
+                    ruleCacheEnabled = true,
+                    ruleCacheSummary = RuleCacheSummary(ruleCount = 3, totalHits = 12),
+                    onToggleRuleCache = { cacheToggle = it },
+                    onOpenLearnedRules = { openedRules = true }
+                )
+            }
+        }
+        composeRule.onNodeWithText("Learned rule cache").assertIsDisplayed()
+        composeRule.onNodeWithText("12 instant matches without waking the AI").assertIsDisplayed()
+        composeRule.onNodeWithText("Cache learned rules").performClick()
+        assertEquals(false, cacheToggle)
+        composeRule.onNodeWithText("Learned rules").performClick()
+        assertTrue(openedRules)
+    }
+
+    @Test
+    @Config(qualifiers = "w411dp-h1600dp")
+    fun testParserScreenShowsRuleCacheAndLlmResultsAndForcesAi() {
+        var lastUseRuleCache: Boolean? = null
+        val cacheHit = LlmClassificationResult(
+            isLiveUpdate = true,
+            stage = "ON_THE_WAY",
+            etaMinutes = 8,
+            flightNumber = null,
+            gate = null,
+            terminal = null,
+            summary = "Courier on the way",
+            reason = "Matched learned rule #7",
+            latencyMs = 0L,
+            backendUsed = "Rule cache",
+            source = ClassificationSource.RULE_CACHE,
+            titleTemplate = "Instashop",
+            bodyTemplate = "Courier arrives in {eta} min",
+            matchedRuleId = 7L
+        )
+        var result by mutableStateOf<LlmClassificationResult?>(cacheHit)
+        composeRule.setContent {
+            LiveGlanceTheme(dynamicColor = false) {
+                TestParserScreen(
+                    activeLlmModelName = "Gemma 4 E2B",
+                    llmEngineStatus = com.liveglance.app.engine.ai.LlmEngineStatus.Unloaded,
+                    llmTestResult = result,
+                    isTestingLlm = false,
+                    onRunLlmTest = { _, _, _, _, _, _, useRuleCache -> lastUseRuleCache = useRuleCache },
+                    onOpenLocalAiModel = {},
+                    onSendTest = {},
+                    onBack = {},
+                    ruleCacheEnabled = true
+                )
+            }
+        }
+
+        composeRule.onNodeWithText("Rule cache · 0 ms", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Matched cached rule").assertIsDisplayed()
+        composeRule.onNodeWithText("Pattern: Instashop · Courier arrives in {eta} min").assertIsDisplayed()
+        composeRule.onNodeWithText("PROMOTE · Stage=ON_THE_WAY · ETA=8m").assertIsDisplayed()
+
+        composeRule.onNodeWithText("Classify with Gemma 4 E2B").performClick()
+        assertEquals(true, lastUseRuleCache)
+        composeRule.onNodeWithText("Force on-device AI").performClick()
+        composeRule.onNodeWithText("Classify with Gemma 4 E2B").performClick()
+        assertEquals(false, lastUseRuleCache)
+
+        result = cacheHit.copy(
+            source = ClassificationSource.LLM,
+            latencyMs = 840L,
+            backendUsed = "GPU",
+            reason = "Active delivery",
+            matchedRuleId = null,
+            learnedRuleSaved = true
+        )
+        composeRule.waitForIdle()
+        composeRule.onNodeWithText("840 ms · GPU", substring = true).assertIsDisplayed()
+        composeRule.onNodeWithText("Saved new rule to cache").assertIsDisplayed()
+        composeRule.onNodeWithText("Matched cached rule").assertDoesNotExist()
     }
 }

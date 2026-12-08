@@ -3,6 +3,7 @@ package com.liveglance.app.core.data
 import androidx.annotation.Keep
 import androidx.compose.runtime.Immutable
 import androidx.room.Entity
+import androidx.room.Index
 import androidx.room.PrimaryKey
 import kotlinx.serialization.Serializable
 
@@ -84,4 +85,41 @@ data class DismissedAlertEntity(
     @PrimaryKey val dedupKey: String,
     val dismissedAtMs: Long,
     val expiresAtMs: Long
+)
+
+/**
+ * Placeholder template learned from an on-device LLM verdict (or synthesized deterministically) so
+ * future notifications from the same `(packageName, category)` can be classified without waking the LLM.
+ * Lives in `liveglance.db`, which is excluded from cloud backup, so samples never leave the device.
+ */
+@Immutable
+@Entity(
+    tableName = "notification_rules",
+    indices = [
+        Index(value = ["packageName", "category", "enabled"]),
+        Index(
+            value = ["packageName", "category", "titleTemplate", "bodyTemplate", "channelId", "hasBigPicture"],
+            unique = true
+        )
+    ]
+)
+data class NotificationRuleEntity(
+    @PrimaryKey(autoGenerate = true) val id: Long = 0,
+    val packageName: String,
+    val appName: String,
+    val category: String,                // "FOOD", "PACKAGE", "AIRLINE"
+    val isLiveUpdate: Boolean,
+    val stage: String,                   // e.g. "ON_THE_WAY", "BOARDING", or "NONE"
+    val titleTemplate: String,
+    val bodyTemplate: String,
+    val channelId: String = "",          // "" = unconstrained; non-empty = exact match required
+    val hasBigPicture: Int = -1,         // -1 = any, 0 = false required, 1 = true required
+    val source: String = "LLM_TEMPLATE", // "LLM_TEMPLATE" or "DETERMINISTIC"
+    val modelId: String = "",
+    val sampleTitle: String = "",
+    val sampleBody: String = "",
+    val enabled: Boolean = true,
+    val hitCount: Long = 0,
+    val createdAtMs: Long,
+    val lastMatchedAtMs: Long = 0
 )

@@ -4,11 +4,13 @@ import androidx.compose.runtime.Immutable
 import com.liveglance.app.core.data.ActivityLogEntity
 import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.core.data.FinanceTickerEntity
+import com.liveglance.app.core.data.NotificationRuleEntity
 import com.liveglance.app.core.data.SportsTeamEntity
 import com.liveglance.app.core.data.TrackedFlightEntity
 import com.liveglance.app.core.data.WatchedAppCategory
 import com.liveglance.app.core.data.WatchedAppEntity
 import com.liveglance.app.core.network.ApiResult
+import com.liveglance.app.engine.ai.NotificationRuleCache
 import com.liveglance.app.engine.finance.YahooSearchQuote
 import com.liveglance.app.engine.sports.EspnTeam
 import com.liveglance.app.engine.sports.TeamSearchResult
@@ -108,6 +110,38 @@ data class TrackedFlightUi(
     val source: String
 )
 
+/** UI projection of a learned notification rule (`NotificationRuleEntity` never reaches Compose). */
+@Immutable
+data class NotificationRuleUi(
+    val id: Long,
+    val packageName: String,
+    val appName: String,
+    val category: WatchedAppCategory?,
+    val isLiveUpdate: Boolean,
+    val stage: String,
+    val titleTemplate: String,
+    val bodyTemplate: String,
+    val channelId: String,
+    val source: String,
+    val modelId: String,
+    val sampleTitle: String,
+    val sampleBody: String,
+    val enabled: Boolean,
+    val hitCount: Long,
+    val createdAtMs: Long,
+    val lastMatchedAtMs: Long
+) {
+    val isSandbox: Boolean get() = NotificationRuleCache.isSandboxPackage(packageName)
+    val isAiTemplate: Boolean get() = source == NotificationRuleCache.SOURCE_LLM_TEMPLATE
+}
+
+/** Aggregate learned-rule cache stats for the On-device AI screen. */
+@Immutable
+data class RuleCacheSummary(
+    val ruleCount: Int = 0,
+    val totalHits: Long = 0
+)
+
 @Immutable
 data class HomeModuleCounts(
     val sports: Int = 0,
@@ -175,6 +209,31 @@ fun WatchedAppEntity.toUi() = WatchedAppUi(
     packageName = packageName,
     appName = appName,
     category = WatchedAppCategory.fromKey(category)
+)
+
+fun NotificationRuleEntity.toUi() = NotificationRuleUi(
+    id = id,
+    packageName = packageName,
+    appName = appName,
+    category = WatchedAppCategory.fromKey(category),
+    isLiveUpdate = isLiveUpdate,
+    stage = stage,
+    titleTemplate = titleTemplate,
+    bodyTemplate = bodyTemplate,
+    channelId = channelId,
+    source = source,
+    modelId = modelId,
+    sampleTitle = sampleTitle,
+    sampleBody = sampleBody,
+    enabled = enabled,
+    hitCount = hitCount,
+    createdAtMs = createdAtMs,
+    lastMatchedAtMs = lastMatchedAtMs
+)
+
+fun List<NotificationRuleEntity>.toRuleCacheSummary() = RuleCacheSummary(
+    ruleCount = size,
+    totalHits = sumOf { it.hitCount }
 )
 
 fun TrackedFlightEntity.toUi() = TrackedFlightUi(

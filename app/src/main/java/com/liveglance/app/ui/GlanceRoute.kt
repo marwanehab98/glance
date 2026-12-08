@@ -25,4 +25,7 @@ sealed interface GlanceRoute {
 
     @Serializable
     data object TestParser : GlanceRoute
+
+    @Serializable
+    data object LearnedRules : GlanceRoute
 }

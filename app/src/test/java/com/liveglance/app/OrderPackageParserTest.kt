@@ -1,5 +1,6 @@
 package com.liveglance.app
 
+import com.liveglance.app.engine.ai.ClassificationSource
 import com.liveglance.app.engine.ai.LlmClassificationParser
 import com.liveglance.app.engine.ai.NotificationClassificationInput
 import com.liveglance.app.engine.listener.FoodStage
@@ -108,5 +109,55 @@ class OrderPackageParserTest {
 
         assertTrue(OrderPackageParser.isPixelWeatherSevereAlert("com.google.android.apps.weather", "Heat Advisory", "Extreme heat today"))
         assertFalse(OrderPackageParser.isPixelWeatherSevereAlert("com.google.android.apps.weather", "Today's forecast", "Sunny 22°C"))
+    }
+
+    @Test
+    fun promptRequestsPlaceholderTemplatesAndParserExtractsThemBackwardCompatibly() {
+        val prompt = LlmClassificationParser.buildPrompt(
+            NotificationClassificationInput(
+                category = "FOOD",
+                appName = "Instashop",
+                title = "Instashop",
+                body = "المندوب في الطريق إليك خلال 15 دقيقة",
+                packageName = "com.instashop"
+            )
+        )
+        assertTrue(prompt.contains("title_template and body_template"))
+        listOf("{eta}", "{flight}", "{gate}", "{terminal}", "{number}", "{*}").forEach { token ->
+            assertTrue("Prompt must document $token", prompt.contains(token))
+        }
+        assertFalse("Package name is not sent to the model", prompt.contains("com.instashop"))
+
+        val schema = LlmClassificationParser.RESPONSE_JSON_SCHEMA
+        assertTrue(schema.contains("\"title_template\": { \"type\": [\"string\", \"null\"] }"))
+        assertTrue(schema.contains("\"body_template\": { \"type\": [\"string\", \"null\"] }"))
+        assertTrue(schema.contains("\"required\": [\"is_live_update\", \"stage\", \"summary\", \"reason\"]"))
+
+        val withTemplates = LlmClassificationParser.parseJsonReply(
+            """{"is_live_update": true, "stage": "ON_THE_WAY", "eta_minutes": 15, "summary": "Courier on the way", "reason": "Live",
+               "title_template": "Instashop", "body_template": "المندوب في الطريق إليك خلال {eta} دقيقة"}""",
+            fallbackSummary = "Fallback",
+            expectedCategory = "FOOD"
+        )
+        assertNotNull(withTemplates)
+        assertEquals("Instashop", withTemplates!!.titleTemplate)
+        assertEquals("المندوب في الطريق إليك خلال {eta} دقيقة", withTemplates.bodyTemplate)
+        assertEquals(ClassificationSource.LLM, withTemplates.source)
+        assertFalse(withTemplates.learnedRuleSaved)
+
+        val legacy = LlmClassificationParser.parseJsonReply(
+            """{"is_live_update": false, "stage": "NONE", "summary": "Promo", "reason": "Offer"}""",
+            fallbackSummary = "Fallback"
+        )
+        assertNull(legacy!!.titleTemplate)
+        assertNull(legacy.bodyTemplate)
+
+        val malformed = LlmClassificationParser.parseJsonReply(
+            """{"is_live_update": false, "stage": "NONE", "summary": "Promo", "reason": "Offer",
+               "title_template": null, "body_template": {"nested": true}}""",
+            fallbackSummary = "Fallback"
+        )
+        assertNull(malformed!!.titleTemplate)
+        assertNull(malformed.bodyTemplate)
     }
 }

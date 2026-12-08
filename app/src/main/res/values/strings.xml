@@ -349,6 +349,52 @@
     <string name="llm_backend_auto">Auto (GPU → CPU)</string>
     <string name="llm_backend_gpu">GPU</string>
     <string name="llm_backend_cpu">CPU</string>
+    <string name="local_ai_rule_cache_header">Learned rule cache</string>
+    <string name="local_ai_rule_cache_toggle_title">Cache learned rules</string>
+    <string name="local_ai_rule_cache_toggle_subtitle">Reuse patterns learned from AI verdicts so repeat alerts skip loading the model</string>
+    <string name="local_ai_learned_rules_title">Learned rules</string>
+    <string name="local_ai_learned_rules_empty">None yet · rules appear after the AI classifies watched-app alerts</string>
+    <plurals name="local_ai_learned_rules_hits">
+        <item quantity="one">%1$d instant match without waking the AI</item>
+        <item quantity="other">%1$d instant matches without waking the AI</item>
+    </plurals>
+
+    <!-- Learned rules -->
+    <string name="learned_rules_title">Learned rules</string>
+    <plurals name="learned_rules_count">
+        <item quantity="one">%1$d learned rule</item>
+        <item quantity="other">%1$d learned rules</item>
+    </plurals>
+    <plurals name="learned_rules_total_hits">
+        <item quantity="one">%1$d instant match saved an AI wake-up</item>
+        <item quantity="other">%1$d instant matches saved AI wake-ups</item>
+    </plurals>
+    <plurals name="learned_rules_hit_badge">
+        <item quantity="one">%1$d hit</item>
+        <item quantity="other">%1$d hits</item>
+    </plurals>
+    <string name="learned_rules_cache_toggle">Use learned rules</string>
+    <string name="learned_rules_clear_all">Clear all</string>
+    <string name="learned_rules_clear_dialog_title">Clear all learned rules?</string>
+    <string name="learned_rules_clear_dialog_body">Glance will ask the on-device AI again and relearn patterns from new notifications.</string>
+    <string name="learned_rules_search_placeholder">Search app, stage or pattern</string>
+    <string name="learned_rules_filter_all">All</string>
+    <string name="learned_rules_filter_live">Live updates</string>
+    <string name="learned_rules_filter_ignored">Ignored</string>
+    <string name="learned_rules_empty_title">No learned rules yet</string>
+    <string name="learned_rules_empty_subtitle">Rules appear after the on-device AI classifies a watched-app notification</string>
+    <string name="learned_rules_no_results">No rules match your search or filter</string>
+    <string name="learned_rules_verdict_live">Live update · %1$s</string>
+    <string name="learned_rules_verdict_ignored">Ignored · Not a live update</string>
+    <string name="learned_rules_badge_sandbox">Sandbox</string>
+    <string name="learned_rules_source_ai">AI template</string>
+    <string name="learned_rules_source_auto">Auto template</string>
+    <string name="learned_rules_model">Model · %1$s</string>
+    <string name="learned_rules_channel">Channel · %1$s</string>
+    <string name="learned_rules_title_pattern">Title · %1$s</string>
+    <string name="learned_rules_sample">Original · %1$s</string>
+    <string name="learned_rules_rule_enabled">Rule enabled</string>
+    <string name="learned_rules_delete">Delete rule</string>
 
     <!-- On-device AI sandbox -->
     <string name="sandbox_title">On-device AI sandbox</string>
@@ -375,10 +421,18 @@
     <string name="sandbox_verdict_eta">ETA=%1$dm</string>
     <string name="sandbox_verdict_flight">Flight=%1$s</string>
     <string name="sandbox_verdict_gate">Gate=%1$s</string>
+    <string name="sandbox_verdict_terminal">Terminal=%1$s</string>
     <string name="sandbox_verdict_ignored">IGNORED (Not a live update)</string>
     <string name="sandbox_latency">%1$d ms · %2$s</string>
     <string name="sandbox_on_device">On-device</string>
     <string name="sandbox_fire_preview">Fire matching Live Update preview</string>
+    <string name="sandbox_use_rule_cache">Use &amp; learn rule cache</string>
+    <string name="sandbox_force_ai">Force on-device AI</string>
+    <string name="sandbox_rule_cache_latency">Rule cache · %1$d ms</string>
+    <string name="sandbox_pattern">Pattern: %1$s</string>
+    <string name="sandbox_rule_matched">Matched cached rule</string>
+    <string name="sandbox_rule_saved">Saved new rule to cache</string>
+    <string name="sandbox_rule_not_saved">No safe rule learned · next run uses on-device AI</string>
 
     <!-- ============================================================ -->
     <!-- 8. ViewModel snackbar / banner messages                      -->
@@ -393,4 +447,5 @@
     <string name="banner_model_load_failed">Could not load model — check downloaded file or switch to CPU</string>
     <string name="banner_model_unloaded">Unloaded AI model from memory</string>
     <string name="banner_model_required">Download and select Gemma 4 or Qwen3 first</string>
+    <string name="banner_learned_rules_cleared">Cleared all learned rules</string>
 </resources>

@@ -30,6 +30,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -44,9 +45,11 @@ import com.liveglance.app.engine.ai.formatBytes
 import com.liveglance.app.ui.components.ExpressiveFilterChip
 import com.liveglance.app.ui.components.ExpressiveGroupedRow
 import com.liveglance.app.ui.components.ExpressiveSectionLabel
+import com.liveglance.app.ui.components.ExpressiveSwitch
 import com.liveglance.app.ui.components.GlanceIcons
 import com.liveglance.app.ui.components.GroupPosition
 import com.liveglance.app.ui.components.groupPositionFor
+import com.liveglance.app.ui.model.RuleCacheSummary
 import com.liveglance.app.ui.theme.glanceCardBackground
 
 private const val PROGRESS_CARD_ALPHA = 0.45f
@@ -69,7 +72,11 @@ fun LocalAiModelScreen(
     onWarmUp: () -> Unit,
     onUnload: () -> Unit,
     onOpenSandbox: () -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    ruleCacheEnabled: Boolean = true,
+    ruleCacheSummary: RuleCacheSummary = RuleCacheSummary(),
+    onToggleRuleCache: (Boolean) -> Unit = {},
+    onOpenLearnedRules: () -> Unit = {}
 ) {
     val currentRefreshInstalled by rememberUpdatedState(onRefreshInstalled)
     LaunchedEffect(Unit) { currentRefreshInstalled() }
@@ -198,6 +205,42 @@ fun LocalAiModelScreen(
                     icon = GlanceIcons.FolderOpen,
                     useTertiaryBadge = true,
                     onClick = { if (!isBusyDownloading) onImportLocalFile() }
+                )
+            }
+
+            item(key = "sec_rule_cache", contentType = "section_label") {
+                ExpressiveSectionLabel(stringResource(R.string.local_ai_rule_cache_header))
+            }
+            item(key = "rule_cache_toggle", contentType = "row") {
+                ExpressiveGroupedRow(
+                    position = GroupPosition.TOP,
+                    title = stringResource(R.string.local_ai_rule_cache_toggle_title),
+                    subtitle = stringResource(R.string.local_ai_rule_cache_toggle_subtitle),
+                    icon = GlanceIcons.Timer,
+                    selected = ruleCacheEnabled,
+                    onClick = { onToggleRuleCache(!ruleCacheEnabled) },
+                    trailing = {
+                        ExpressiveSwitch(checked = ruleCacheEnabled, onCheckedChange = onToggleRuleCache)
+                    }
+                )
+            }
+            item(key = "learned_rules", contentType = "row") {
+                ExpressiveGroupedRow(
+                    position = GroupPosition.BOTTOM,
+                    title = stringResource(R.string.local_ai_learned_rules_title),
+                    subtitle = if (ruleCacheSummary.ruleCount == 0) {
+                        stringResource(R.string.local_ai_learned_rules_empty)
+                    } else {
+                        val hits = ruleCacheSummary.totalHits.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+                        pluralStringResource(R.plurals.local_ai_learned_rules_hits, hits, hits)
+                    },
+                    icon = GlanceIcons.ReceiptLong,
+                    useTertiaryBadge = true,
+                    badgeText = ruleCacheSummary.ruleCount.toString(),
+                    onClick = onOpenLearnedRules,
+                    trailing = {
+                        Icon(GlanceIcons.ChevronRight, contentDescription = null)
+                    }
                 )
             }
 

@@ -72,6 +72,8 @@ class WatchedAppsViewModel(
         viewModelScope.launch(io) {
             if (currentlyWatched) {
                 db.watchedAppDao().deleteByPackageAndCategory(packageName, category.key)
+                // Learned templates (and their sample text) are private to a watched app; drop them on unwatch
+                container.ruleCache.deleteForApp(packageName, category.key)
             } else {
                 db.watchedAppDao().upsert(WatchedAppEntity(packageName, label, category.key))
             }

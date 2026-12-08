@@ -29,6 +29,7 @@ class AppViewModelFactory(
         WatchedAppsViewModel::class.java -> WatchedAppsViewModel(container, watchedAppCategory)
         FlightTrackerViewModel::class.java -> FlightTrackerViewModel(container)
         LocalAiViewModel::class.java -> LocalAiViewModel(container)
+        LearnedRulesViewModel::class.java -> LearnedRulesViewModel(container)
         FlashlightViewModel::class.java -> FlashlightViewModel(container)
         else -> throw IllegalArgumentException("Unknown ViewModel class ${modelClass.name}")
     } as T

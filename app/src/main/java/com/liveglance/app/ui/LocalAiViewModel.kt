@@ -14,6 +14,9 @@ import com.liveglance.app.engine.ai.LocalLlmModelManager
 import com.liveglance.app.engine.ai.LocalLlmModelSpec
 import com.liveglance.app.engine.ai.LocalLlmNotificationClassifier
 import com.liveglance.app.engine.ai.NotificationClassificationInput
+import com.liveglance.app.engine.ai.NotificationRuleCache
+import com.liveglance.app.ui.model.RuleCacheSummary
+import com.liveglance.app.ui.model.toRuleCacheSummary
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -41,6 +44,14 @@ class LocalAiViewModel(private val container: AppContainer) : ViewModel() {
     val backendPreference: StateFlow<LlmBackendPreference> = prefs.settingsFlow
         .map { LlmBackendPreference.fromKey(it.llmBackendPreference) }
         .stateIn(viewModelScope, WhileUiSubscribed, LlmBackendPreference.AUTO)
+
+    val ruleCacheEnabled: StateFlow<Boolean> = prefs.settingsFlow
+        .map { it.llmRuleCacheEnabled }
+        .stateIn(viewModelScope, WhileUiSubscribed, true)
+
+    val learnedRulesSummary: StateFlow<RuleCacheSummary> = container.ruleCache.observeRules()
+        .map { it.toRuleCacheSummary() }
+        .stateIn(viewModelScope, WhileUiSubscribed, RuleCacheSummary())
 
     val activeModelName: StateFlow<String?> = activeLlmModelNameFlow(container)
         .stateIn(viewModelScope, WhileUiSubscribed, null)
@@ -124,7 +135,8 @@ class LocalAiViewModel(private val container: AppContainer) : ViewModel() {
         title: String,
         body: String,
         channelName: String = "",
-        hasBigPicture: Boolean = false
+        hasBigPicture: Boolean = false,
+        useRuleCache: Boolean = true
     ) {
         testJob?.cancel()
         _isTesting.value = true
@@ -132,16 +144,21 @@ class LocalAiViewModel(private val container: AppContainer) : ViewModel() {
         testJob = viewModelScope.launch(io) {
             val thisJob = currentCoroutineContext()[Job]
             try {
+                val resolvedAppName = appName.ifBlank { "TestApp" }
                 val res = LocalLlmNotificationClassifier.classify(
                     context = appContext,
                     input = NotificationClassificationInput(
                         category = category,
-                        appName = appName.ifBlank { "TestApp" },
+                        appName = resolvedAppName,
                         title = title,
                         body = body,
                         channelName = channelName.takeIf { it.isNotBlank() },
-                        hasBigPicture = hasBigPicture
-                    )
+                        hasBigPicture = hasBigPicture,
+                        // Sandbox rules live under a virtual namespace so they never affect real installed apps
+                        packageName = if (useRuleCache) NotificationRuleCache.sandboxPackageName(resolvedAppName) else ""
+                    ),
+                    useRuleCache = useRuleCache,
+                    persistLearnedRule = useRuleCache
                 )
                 _testResult.value = res
                 if (res == null) banner(appContext.getString(R.string.banner_model_required))

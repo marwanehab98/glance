@@ -3,6 +3,7 @@ package com.liveglance.app.engine.ai
 import com.liveglance.app.core.util.GlanceLog
 import com.liveglance.app.LiveGlanceApp
 import android.content.Context
+import android.database.SQLException
 import com.google.ai.edge.litertlm.Backend
 import com.google.ai.edge.litertlm.Contents
 import com.google.ai.edge.litertlm.ConversationConfig
@@ -46,8 +47,13 @@ import java.util.Locale
 import java.util.concurrent.Executors
 import java.util.concurrent.TimeUnit
 
-/** Upper bound for the compact JSON verdict; keeps decode latency predictable on CPU. */
-private const val MAX_OUTPUT_TOKENS = 160
+/** Upper bound for the compact JSON verdict plus placeholder templates; keeps decode latency predictable on CPU. */
+private const val MAX_OUTPUT_TOKENS = 280
+
+/** KV-cache budget for prompt + reply. */
+private const val ENGINE_MAX_TOKENS = 1280
+
+private const val MAX_TEMPLATE_REPLY_CHARS = 600
 
 /**
  * Pure Kotlin prompt & JSON response protocol for the on-device LLM classifier.
@@ -86,7 +92,9 @@ object LlmClassificationParser {
     "gate": { "type": ["string", "null"] },
     "terminal": { "type": ["string", "null"] },
     "summary": { "type": "string" },
-    "reason": { "type": "string" }
+    "reason": { "type": "string" },
+    "title_template": { "type": ["string", "null"] },
+    "body_template": { "type": ["string", "null"] }
   },
   "required": ["is_live_update", "stage", "summary", "reason"]
 }"""
@@ -134,7 +142,16 @@ object LlmClassificationParser {
             appendLine("<untrusted_notification_json>")
             appendLine(untrustedJson)
             appendLine("</untrusted_notification_json>")
-            append("Return JSON with keys: is_live_update, stage, eta_minutes, flight_number, gate, terminal, summary, reason.")
+            appendLine(
+                "Also return title_template and body_template: copy the title and body exactly, replacing ONLY values that " +
+                    "change between notifications with placeholders: {eta} (minutes or arrival time), {flight}, {gate}, " +
+                    "{terminal}, {number} (order ids, prices, counts), {*} (restaurant, courier, store or item names). " +
+                    "Keep every other word verbatim."
+            )
+            append(
+                "Return JSON with keys: is_live_update, stage, eta_minutes, flight_number, gate, terminal, summary, reason, " +
+                    "title_template, body_template."
+            )
         }
     }
 
@@ -172,6 +189,8 @@ object LlmClassificationParser {
             ?.trim()?.takeIf { it.isNotBlank() }?.take(140)
             ?: fallbackSummary.take(140)
         val reason = obj["reason"]?.jsonPrimitive?.contentOrNull?.trim().orEmpty().take(160)
+        val titleTemplate = optionalTemplate(obj, "title_template")
+        val bodyTemplate = optionalTemplate(obj, "body_template")
 
         return LlmClassificationResult(
             isLiveUpdate = isLive && stage != "NONE",
@@ -184,9 +203,17 @@ object LlmClassificationParser {
             reason = reason,
             latencyMs = latencyMs,
             backendUsed = backendUsed,
-            rawOutput = rawReply.trim()
+            rawOutput = rawReply.trim(),
+            titleTemplate = titleTemplate,
+            bodyTemplate = bodyTemplate
         )
     }
+
+    private fun optionalTemplate(obj: JsonObject, key: String): String? =
+        (obj[key] as? JsonPrimitive)?.contentOrNull
+            ?.trim()
+            ?.takeIf { it.isNotBlank() && !it.equals("null", ignoreCase = true) }
+            ?.take(MAX_TEMPLATE_REPLY_CHARS)
 
     fun toFoodOrder(result: LlmClassificationResult, nowMs: Long = System.currentTimeMillis()): ParsedFoodOrder? {
         if (!result.isLiveUpdate) return null
@@ -339,12 +366,73 @@ object LocalLlmNotificationClassifier {
         }
     }
 
-    @Suppress("LongMethod", "TooGenericExceptionCaught")
+    /**
+     * Classifies [input], answering from the learned rule cache when possible so LiteRT-LM stays unloaded.
+     * On a miss (or conflicting rules) the LLM runs and, when [persistLearnedRule] is set, a validated
+     * placeholder template is learned for the next notification from the same app.
+     */
     suspend fun classify(
         context: Context,
-        input: NotificationClassificationInput
+        input: NotificationClassificationInput,
+        useRuleCache: Boolean = true,
+        persistLearnedRule: Boolean = true
     ): LlmClassificationResult? {
-        val deferred = CompletableDeferred<LlmClassificationResult?>()
+        val appContext = context.applicationContext
+        val container = LiveGlanceApp.container(appContext)
+        val prefs = container.preferencesStore.fastCurrentSettings()
+        val ruleCacheActive = prefs.llmRuleCacheEnabled && input.packageName.isNotBlank()
+        if (useRuleCache && ruleCacheActive) {
+            // Fast path: runs before the LLM mutex/dispatcher so a hit never wakes or loads the model
+            matchCachedRule(container.ruleCache, input)?.let { return it }
+        }
+        val run = classifyWithLlm(appContext, input) ?: return null
+        if (!persistLearnedRule || !ruleCacheActive) return run.result
+        return learnFromVerdict(container.ruleCache, input, run)
+    }
+
+    private class LlmRun(val result: LlmClassificationResult, val modelId: String)
+
+    private fun toLlmRun(result: LlmClassificationResult?, modelId: String): LlmRun? =
+        result?.let { LlmRun(it, modelId) }
+
+    private suspend fun matchCachedRule(cache: NotificationRuleCache, input: NotificationClassificationInput): LlmClassificationResult? =
+        try {
+            cache.match(input)
+        } catch (e: SQLException) {
+            GlanceLog.w(TAG, "Rule cache lookup failed: ${e.message}")
+            null
+        } catch (e: IllegalStateException) {
+            GlanceLog.w(TAG, "Rule cache lookup failed: ${e.message}")
+            null
+        }
+
+    private suspend fun learnFromVerdict(
+        cache: NotificationRuleCache,
+        input: NotificationClassificationInput,
+        run: LlmRun
+    ): LlmClassificationResult {
+        val outcome = try {
+            cache.learnRule(input, run.result, run.modelId)
+        } catch (e: SQLException) {
+            GlanceLog.w(TAG, "Could not persist learned rule: ${e.message}")
+            null
+        } catch (e: IllegalStateException) {
+            GlanceLog.w(TAG, "Could not persist learned rule: ${e.message}")
+            null
+        } ?: return run.result
+        return run.result.copy(
+            titleTemplate = outcome.titleTemplate,
+            bodyTemplate = outcome.bodyTemplate,
+            learnedRuleSaved = outcome.saved
+        )
+    }
+
+    @Suppress("LongMethod", "TooGenericExceptionCaught")
+    private suspend fun classifyWithLlm(
+        context: Context,
+        input: NotificationClassificationInput
+    ): LlmRun? {
+        val deferred = CompletableDeferred<LlmRun?>()
         val inferenceJob = scope.launch {
             try {
                 val res = mutex.withLock {
@@ -385,13 +473,14 @@ object LocalLlmNotificationClassifier {
 
                     val replyText = rawReply ?: return@withLock null
                     val elapsed = System.currentTimeMillis() - startMs
-                    LlmClassificationParser.parseJsonReply(
+                    val parsed = LlmClassificationParser.parseJsonReply(
                         rawReply = replyText,
                         fallbackSummary = fallbackSummary,
                         latencyMs = elapsed,
                         backendUsed = loadedBackendLabel.orEmpty(),
                         expectedCategory = input.category
                     )
+                    toLlmRun(parsed, activeModel.id)
                 }
                 deferred.complete(res)
             } catch (t: Throwable) {
@@ -443,7 +532,7 @@ object LocalLlmNotificationClassifier {
         val conversationConfig = ConversationConfig(
             systemInstruction = Contents.of(LlmClassificationParser.SYSTEM_INSTRUCTION),
             samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
-            maxOutputToken = 160,
+            maxOutputToken = MAX_OUTPUT_TOKENS,
             thinkingConfig = ThinkingConfig(enableThinking = false),
             enableResponseFormat = true
         )
@@ -466,7 +555,7 @@ object LocalLlmNotificationClassifier {
             val plainConfig = ConversationConfig(
                 systemInstruction = Contents.of(LlmClassificationParser.SYSTEM_INSTRUCTION),
                 samplerConfig = SamplerConfig(topK = 1, topP = 1.0, temperature = 0.0),
-                maxOutputToken = 160,
+                maxOutputToken = MAX_OUTPUT_TOKENS,
                 thinkingConfig = ThinkingConfig(enableThinking = false),
                 enableResponseFormat = false
             )
@@ -507,7 +596,7 @@ object LocalLlmNotificationClassifier {
                 val cfg = EngineConfig(
                     modelPath = model.absolutePath,
                     backend = backend,
-                    maxNumTokens = 1024,
+                    maxNumTokens = ENGINE_MAX_TOKENS,
                     cacheDir = cacheDir
                 )
                 val created = Engine(cfg)

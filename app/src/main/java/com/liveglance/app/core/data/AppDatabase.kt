@@ -130,6 +130,51 @@ interface DismissedAlertDao {
     suspend fun pruneExpired(nowMs: Long)
 }
 
+@Dao
+interface NotificationRuleDao {
+    @Query("SELECT * FROM notification_rules ORDER BY hitCount DESC, lastMatchedAtMs DESC, createdAtMs DESC")
+    fun observeAll(): Flow<List<NotificationRuleEntity>>
+
+    @Query("SELECT * FROM notification_rules WHERE packageName = :packageName AND category = :category AND enabled = 1")
+    suspend fun getEnabledForApp(packageName: String, category: String): List<NotificationRuleEntity>
+
+    @Query("SELECT * FROM notification_rules WHERE packageName = :packageName AND category = :category")
+    suspend fun getAllForApp(packageName: String, category: String): List<NotificationRuleEntity>
+
+    @Insert(onConflict = OnConflictStrategy.REPLACE)
+    suspend fun upsert(rule: NotificationRuleEntity): Long
+
+    @Query("UPDATE notification_rules SET hitCount = hitCount + 1, lastMatchedAtMs = :nowMs WHERE id = :id")
+    suspend fun recordHit(id: Long, nowMs: Long)
+
+    @Query("UPDATE notification_rules SET enabled = :enabled WHERE id = :id")
+    suspend fun setEnabled(id: Long, enabled: Boolean)
+
+    @Query("DELETE FROM notification_rules WHERE id = :id")
+    suspend fun deleteById(id: Long)
+
+    @Query("DELETE FROM notification_rules WHERE packageName = :packageName AND category = :category")
+    suspend fun deleteForApp(packageName: String, category: String)
+
+    @Query("DELETE FROM notification_rules")
+    suspend fun clearAll()
+
+    /** Keeps only the [maxPerApp] most recently created-or-matched rules for one app & category. */
+    @Query(
+        "DELETE FROM notification_rules WHERE packageName = :packageName AND category = :category AND id NOT IN " +
+            "(SELECT id FROM notification_rules WHERE packageName = :packageName AND category = :category " +
+            "ORDER BY MAX(lastMatchedAtMs, createdAtMs) DESC, id DESC LIMIT :maxPerApp)"
+    )
+    suspend fun pruneForApp(packageName: String, category: String, maxPerApp: Int)
+
+    /** Keeps only the [maxTotal] most recently created-or-matched rules across every app. */
+    @Query(
+        "DELETE FROM notification_rules WHERE id NOT IN " +
+            "(SELECT id FROM notification_rules ORDER BY MAX(lastMatchedAtMs, createdAtMs) DESC, id DESC LIMIT :maxTotal)"
+    )
+    suspend fun pruneGlobal(maxTotal: Int)
+}
+
 @Database(
     entities = [
         SportsTeamEntity::class,
@@ -137,9 +182,10 @@ interface DismissedAlertDao {
         WatchedAppEntity::class,
         TrackedFlightEntity::class,
         ActivityLogEntity::class,
-        DismissedAlertEntity::class
+        DismissedAlertEntity::class,
+        NotificationRuleEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 abstract class AppDatabase : RoomDatabase() {
@@ -149,6 +195,7 @@ abstract class AppDatabase : RoomDatabase() {
     abstract fun trackedFlightDao(): TrackedFlightDao
     abstract fun activityLogDao(): ActivityLogDao
     abstract fun dismissedAlertDao(): DismissedAlertDao
+    abstract fun notificationRuleDao(): NotificationRuleDao
 
     companion object {
         val MIGRATION_1_2 = object : Migration(1, 2) {
@@ -174,6 +221,31 @@ abstract class AppDatabase : RoomDatabase() {
             }
         }
 
+        /** Adds the learned notification rule cache (`notification_rules`) and its two indices. */
+        val MIGRATION_2_3 = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL(
+                    "CREATE TABLE IF NOT EXISTS `notification_rules` (" +
+                        "`id` INTEGER PRIMARY KEY AUTOINCREMENT NOT NULL, `packageName` TEXT NOT NULL, " +
+                        "`appName` TEXT NOT NULL, `category` TEXT NOT NULL, `isLiveUpdate` INTEGER NOT NULL, " +
+                        "`stage` TEXT NOT NULL, `titleTemplate` TEXT NOT NULL, `bodyTemplate` TEXT NOT NULL, " +
+                        "`channelId` TEXT NOT NULL, `hasBigPicture` INTEGER NOT NULL, `source` TEXT NOT NULL, " +
+                        "`modelId` TEXT NOT NULL, `sampleTitle` TEXT NOT NULL, `sampleBody` TEXT NOT NULL, " +
+                        "`enabled` INTEGER NOT NULL, `hitCount` INTEGER NOT NULL, `createdAtMs` INTEGER NOT NULL, " +
+                        "`lastMatchedAtMs` INTEGER NOT NULL)"
+                )
+                db.execSQL(
+                    "CREATE INDEX IF NOT EXISTS `index_notification_rules_packageName_category_enabled` " +
+                        "ON `notification_rules` (`packageName`, `category`, `enabled`)"
+                )
+                db.execSQL(
+                    "CREATE UNIQUE INDEX IF NOT EXISTS " +
+                        "`index_notification_rules_packageName_category_titleTemplate_bodyTemplate_channelId_hasBigPicture` " +
+                        "ON `notification_rules` (`packageName`, `category`, `titleTemplate`, `bodyTemplate`, `channelId`, `hasBigPicture`)"
+                )
+            }
+        }
+
         @Volatile
         private var INSTANCE: AppDatabase? = null
 
@@ -184,7 +256,7 @@ abstract class AppDatabase : RoomDatabase() {
                     AppDatabase::class.java,
                     "liveglance.db"
                 )
-                    .addMigrations(MIGRATION_1_2)
+                    .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
                     .build()
                     .also { INSTANCE = it }
             }

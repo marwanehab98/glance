@@ -13,6 +13,7 @@ import androidx.test.core.app.ApplicationProvider
 import com.liveglance.app.core.data.ActivityLogEntity
 import com.liveglance.app.core.data.AndroidKeystoreCipher
 import com.liveglance.app.core.data.AppDatabase
+import com.liveglance.app.core.data.NotificationRuleEntity
 import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.data.WatchedAppEntity
 import com.liveglance.app.engine.ai.LocalLlmCatalog
@@ -22,12 +23,18 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotEquals
+import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import org.junit.runner.RunWith
@@ -62,9 +69,9 @@ class RoomMigrationAndSecurityTest {
             sqLiteDb.close()
         }
 
-        // 2. Open with Room v2 + MIGRATION_1_2
+        // 2. Open with the current Room schema via MIGRATION_1_2 + MIGRATION_2_3
         val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
-            .addMigrations(AppDatabase.MIGRATION_1_2)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
             .allowMainThreadQueries()
             .build()
         try {
@@ -83,6 +90,91 @@ class RoomMigrationAndSecurityTest {
             val remaining = roomDb.watchedAppDao().findByPackage("com.amazon.mShop")
             assertEquals(1, remaining.size)
             assertEquals("PACKAGE", remaining.first().category)
+        } finally {
+            roomDb.close()
+            dbFile.delete()
+        }
+    }
+
+    private fun exportedSchema(version: Int): JsonObject {
+        val file = File("schemas/com.liveglance.app.core.data.AppDatabase/$version.json")
+        return Json.parseToJsonElement(file.readText()).jsonObject["database"]!!.jsonObject
+    }
+
+    /** Every `CREATE TABLE` / `CREATE INDEX` statement Room exported for [version], with the table name substituted. */
+    private fun exportedDdl(version: Int, tableFilter: (String) -> Boolean = { true }): List<String> =
+        exportedSchema(version)["entities"]!!.jsonArray.map { it.jsonObject }
+            .filter { tableFilter(it["tableName"]!!.jsonPrimitive.content) }
+            .flatMap { entity ->
+                val table = entity["tableName"]!!.jsonPrimitive.content
+                val indices = entity["indices"]?.jsonArray.orEmpty().map { it.jsonObject["createSql"]!!.jsonPrimitive.content }
+                (listOf(entity["createSql"]!!.jsonPrimitive.content) + indices).map { it.replace("\${TABLE_NAME}", table) }
+            }
+
+    private fun withoutIfNotExists(sql: String) = sql.replace("IF NOT EXISTS ", "")
+
+    @Test
+    fun migration2To3CreatesNotificationRulesTableAndPreservesExistingData() = runBlocking {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dbName = "migration_2_3_${System.nanoTime()}.db"
+        val dbFile = context.getDatabasePath(dbName)
+        dbFile.parentFile?.mkdirs()
+
+        // 1. Create the authentic v2 schema straight from Room's exported schemas/.../2.json
+        val sqLiteDb = SQLiteDatabase.openOrCreateDatabase(dbFile, null)
+        try {
+            exportedDdl(2).forEach(sqLiteDb::execSQL)
+            sqLiteDb.execSQL("INSERT INTO `watched_apps` (`packageName`, `appName`, `category`) VALUES ('com.talabat', 'talabat', 'FOOD')")
+            sqLiteDb.execSQL("INSERT INTO `watched_apps` (`packageName`, `appName`, `category`) VALUES ('com.talabat', 'talabat', 'PACKAGE')")
+            sqLiteDb.version = 2
+        } finally {
+            sqLiteDb.close()
+        }
+
+        // 2. Open with Room v3 + MIGRATION_2_3 (Room validates the migrated schema against its entities on open)
+        val roomDb = Room.databaseBuilder(context, AppDatabase::class.java, dbName)
+            .addMigrations(AppDatabase.MIGRATION_1_2, AppDatabase.MIGRATION_2_3)
+            .allowMainThreadQueries()
+            .build()
+        try {
+            val watched = roomDb.watchedAppDao().findByPackage("com.talabat")
+            assertEquals(setOf("FOOD", "PACKAGE"), watched.map { it.category }.toSet())
+
+            // 3. MIGRATION_2_3 DDL must match Room's generated 3.json table & index DDL verbatim
+            val expected = exportedDdl(3) { it == "notification_rules" }.map(::withoutIfNotExists).toSet()
+            val actual = mutableSetOf<String>()
+            roomDb.openHelper.readableDatabase
+                .query("SELECT sql FROM sqlite_master WHERE tbl_name = 'notification_rules' AND sql IS NOT NULL")
+                .use { cursor -> while (cursor.moveToNext()) actual += withoutIfNotExists(cursor.getString(0)) }
+            assertEquals(3, expected.size)
+            assertEquals(expected, actual)
+
+            // 4. CRUD, unique template constraint (REPLACE) and per-app lookups work on the migrated table
+            val dao = roomDb.notificationRuleDao()
+            val rule = NotificationRuleEntity(
+                packageName = "com.talabat",
+                appName = "talabat",
+                category = "FOOD",
+                isLiveUpdate = true,
+                stage = "ON_THE_WAY",
+                titleTemplate = "talabat",
+                bodyTemplate = "Your order arrives in {eta} min",
+                createdAtMs = 1_000L
+            )
+            val firstId = dao.upsert(rule)
+            dao.upsert(rule.copy(stage = "ARRIVING", createdAtMs = 2_000L))
+            val rows = dao.getAllForApp("com.talabat", "FOOD")
+            assertEquals(1, rows.size)
+            assertEquals("ARRIVING", rows.single().stage)
+            assertNotEquals(firstId, rows.single().id)
+            assertNotNull(dao.observeAll().first().singleOrNull { it.bodyTemplate == "Your order arrives in {eta} min" })
+
+            dao.recordHit(rows.single().id, 5_000L)
+            dao.setEnabled(rows.single().id, false)
+            assertTrue(dao.getEnabledForApp("com.talabat", "FOOD").isEmpty())
+            assertEquals(1L, dao.observeAll().first().single().hitCount)
+            dao.deleteForApp("com.talabat", "FOOD")
+            assertTrue(dao.observeAll().first().isEmpty())
         } finally {
             roomDb.close()
             dbFile.delete()

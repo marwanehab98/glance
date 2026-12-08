@@ -3,10 +3,12 @@ package com.liveglance.app.ui.screens
 import androidx.annotation.StringRes
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
@@ -20,6 +22,7 @@ import androidx.compose.material3.FilledTonalButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
@@ -31,6 +34,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.liveglance.app.R
 import com.liveglance.app.core.data.WatchedAppCategory
+import com.liveglance.app.engine.ai.ClassificationSource
 import com.liveglance.app.engine.ai.LlmClassificationResult
 import com.liveglance.app.engine.ai.LlmEngineStatus
 import com.liveglance.app.ui.TestUpdateStyle
@@ -38,6 +42,8 @@ import com.liveglance.app.ui.components.ExpressiveFilterChip
 import com.liveglance.app.ui.components.ExpressiveGroupedRow
 import com.liveglance.app.ui.components.GlanceIcons
 import com.liveglance.app.ui.components.GroupPosition
+import com.liveglance.app.ui.components.groupShape
+import com.liveglance.app.ui.theme.glanceCardBackground
 
 /** Built-in sample notifications (sample payload text intentionally stays in its source language). */
 private enum class SandboxPreset(
@@ -101,11 +107,13 @@ fun TestParserScreen(
         title: String,
         body: String,
         channelName: String,
-        hasBigPicture: Boolean
+        hasBigPicture: Boolean,
+        useRuleCache: Boolean
     ) -> Unit,
     onOpenLocalAiModel: () -> Unit,
     onSendTest: (TestUpdateStyle) -> Unit,
-    onBack: () -> Unit
+    onBack: () -> Unit,
+    ruleCacheEnabled: Boolean = true
 ) {
     val initial = SandboxPreset.TALABAT_PROMO
     var sampleApp by rememberSaveable { mutableStateOf(initial.appName) }
@@ -113,6 +121,8 @@ fun TestParserScreen(
     var sampleBody by rememberSaveable { mutableStateOf(initial.body) }
     var sampleChannel by rememberSaveable { mutableStateOf(initial.channel) }
     var mode by rememberSaveable { mutableStateOf(initial.mode) }
+    var useRuleCache by rememberSaveable { mutableStateOf(true) }
+    val cacheRequested = ruleCacheEnabled && useRuleCache
 
     PredictiveBackDetailScaffold(title = stringResource(R.string.sandbox_title), onBack = onBack) { contentPadding ->
         LazyColumn(
@@ -176,6 +186,26 @@ fun TestParserScreen(
                 }
             }
 
+            if (ruleCacheEnabled) {
+                item(key = "cache_chips", contentType = "chips") {
+                    Row(
+                        modifier = Modifier.horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        ExpressiveFilterChip(
+                            label = stringResource(R.string.sandbox_use_rule_cache),
+                            selected = useRuleCache,
+                            onClick = { useRuleCache = true }
+                        )
+                        ExpressiveFilterChip(
+                            label = stringResource(R.string.sandbox_force_ai),
+                            selected = !useRuleCache,
+                            onClick = { useRuleCache = false }
+                        )
+                    }
+                }
+            }
+
             item(key = "field_title", contentType = "field") {
                 OutlinedTextField(
                     value = sampleTitle,
@@ -205,7 +235,7 @@ fun TestParserScreen(
 
             item(key = "btn_classify", contentType = "action") {
                 Button(
-                    onClick = { onRunLlmTest(mode.key, sampleApp, sampleTitle, sampleBody, sampleChannel, false) },
+                    onClick = { onRunLlmTest(mode.key, sampleApp, sampleTitle, sampleBody, sampleChannel, false, cacheRequested) },
                     enabled = activeLlmModelName != null && !isTestingLlm,
                     modifier = Modifier.fillMaxWidth()
                 ) {
@@ -232,7 +262,7 @@ fun TestParserScreen(
 
             if (llmTestResult != null) {
                 item(key = "llm_result", contentType = "result") {
-                    LlmResultRow(llmTestResult)
+                    LlmResultRow(llmTestResult, cacheRequested)
                 }
             }
 
@@ -251,29 +281,70 @@ fun TestParserScreen(
 }
 
 @Composable
-private fun LlmResultRow(result: LlmClassificationResult) {
+private fun LlmResultRow(result: LlmClassificationResult, cacheRequested: Boolean) {
     val verdict = if (result.isLiveUpdate) {
         buildList {
             add(stringResource(R.string.sandbox_verdict_promote, result.stage))
             result.etaMinutes?.let { add(stringResource(R.string.sandbox_verdict_eta, it)) }
             result.flightNumber?.let { add(stringResource(R.string.sandbox_verdict_flight, it)) }
             result.gate?.let { add(stringResource(R.string.sandbox_verdict_gate, it)) }
+            result.terminal?.let { add(stringResource(R.string.sandbox_verdict_terminal, it)) }
         }.joinToString(separator = stringResource(R.string.dot_separator))
     } else {
         stringResource(R.string.sandbox_verdict_ignored)
     }
-    val latency = stringResource(
-        R.string.sandbox_latency,
-        result.latencyMs,
-        result.backendUsed.ifBlank { stringResource(R.string.sandbox_on_device) }
+    val fromCache = result.source == ClassificationSource.RULE_CACHE
+    val latency = if (fromCache) {
+        stringResource(R.string.sandbox_rule_cache_latency, result.latencyMs)
+    } else {
+        stringResource(
+            R.string.sandbox_latency,
+            result.latencyMs,
+            result.backendUsed.ifBlank { stringResource(R.string.sandbox_on_device) }
+        )
+    }
+    val pattern = listOfNotNull(result.titleTemplate, result.bodyTemplate)
+        .filter { it.isNotBlank() }
+        .joinToString(separator = stringResource(R.string.dot_separator))
+    val cacheStatus = when {
+        fromCache -> stringResource(R.string.sandbox_rule_matched)
+        result.learnedRuleSaved -> stringResource(R.string.sandbox_rule_saved)
+        cacheRequested -> stringResource(R.string.sandbox_rule_not_saved)
+        else -> null
+    }
+    val detail = listOfNotNull(result.reason.takeIf { it.isNotBlank() }, latency).joinToString(separator = "\n")
+    val cacheLines = listOfNotNull(
+        cacheStatus,
+        pattern.takeIf { it.isNotBlank() }?.let { stringResource(R.string.sandbox_pattern, it) }
     )
-    val detail = if (result.reason.isNotBlank()) "${result.reason}\n$latency" else latency
-    ExpressiveGroupedRow(
-        position = GroupPosition.SINGLE,
-        title = verdict,
-        subtitle = detail,
-        icon = if (result.isLiveUpdate) Icons.Rounded.CheckCircle else GlanceIcons.BugReport,
-        selected = result.isLiveUpdate,
-        useTertiaryBadge = !result.isLiveUpdate
-    )
+    Column(verticalArrangement = Arrangement.spacedBy(3.dp)) {
+        ExpressiveGroupedRow(
+            position = if (cacheLines.isEmpty()) GroupPosition.SINGLE else GroupPosition.TOP,
+            title = verdict,
+            subtitle = detail,
+            icon = if (result.isLiveUpdate) Icons.Rounded.CheckCircle else GlanceIcons.BugReport,
+            selected = result.isLiveUpdate,
+            useTertiaryBadge = !result.isLiveUpdate
+        )
+        if (cacheLines.isNotEmpty()) {
+            Surface(
+                shape = groupShape(GroupPosition.BOTTOM),
+                color = glanceCardBackground(),
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
+                    verticalArrangement = Arrangement.spacedBy(4.dp)
+                ) {
+                    cacheLines.forEachIndexed { index, line ->
+                        Text(
+                            text = line,
+                            style = if (index == 0) MaterialTheme.typography.labelLarge else MaterialTheme.typography.bodySmall,
+                            color = if (index == 0) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                }
+            }
+        }
+    }
 }

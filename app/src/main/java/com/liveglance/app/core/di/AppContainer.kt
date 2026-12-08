@@ -4,6 +4,7 @@ import android.content.Context
 import com.liveglance.app.core.data.AppDatabase
 import com.liveglance.app.core.data.PreferencesStore
 import com.liveglance.app.core.liveupdate.LiveUpdatePublisher
+import com.liveglance.app.engine.ai.NotificationRuleCache
 import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import java.time.Clock
@@ -32,6 +33,9 @@ class AppContainer(
     val bannerBus: AppBannerBus = AppBannerBus()
 ) {
     val appContext: Context = context.applicationContext
+
+    /** Shared in-memory compiled learned-rule cache used by the listener, classifier and ViewModels. */
+    val ruleCache: NotificationRuleCache = NotificationRuleCache(db.notificationRuleDao(), clock)
 
     val workerFactory: LiveGlanceWorkerFactory by lazy { LiveGlanceWorkerFactory(this) }
 }

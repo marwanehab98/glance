@@ -186,7 +186,8 @@ class LiveGlanceNotificationListener : NotificationListenerService() {
                     channelId = notif.channelId,
                     hasBigPicture = hasBigPicture,
                     hasProgress = hasProgress,
-                    isOngoing = isOngoing
+                    isOngoing = isOngoing,
+                    packageName = sbn.packageName
                 )
                 val handled = when (watched.category) {
                     "FOOD" -> if (prefs.isEnabled(FeatureModule.FOOD_ORDERS)) {

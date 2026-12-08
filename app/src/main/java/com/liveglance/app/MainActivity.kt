@@ -68,6 +68,7 @@ import com.liveglance.app.core.data.FeatureModule
 import com.liveglance.app.ui.WatchedAppsViewModel
 import com.liveglance.app.ui.TestUpdateStyle
 import com.liveglance.app.ui.SportsConfigViewModel
+import com.liveglance.app.ui.LearnedRulesViewModel
 import com.liveglance.app.ui.LocalAiViewModel
 import com.liveglance.app.ui.FlightTrackerViewModel
 import com.liveglance.app.ui.FinanceConfigViewModel
@@ -90,6 +91,7 @@ import com.liveglance.app.ui.screens.FinanceConfigScreen
 import com.liveglance.app.ui.screens.FlashlightBrightnessModalSheet
 import com.liveglance.app.ui.screens.FlightTrackerScreen
 import com.liveglance.app.ui.screens.HomeScreen
+import com.liveglance.app.ui.screens.LearnedRulesScreen
 import com.liveglance.app.ui.screens.LocalAiModelScreen
 import com.liveglance.app.ui.screens.SettingsScreen
 import com.liveglance.app.ui.screens.SportsConfigScreen
@@ -420,6 +422,9 @@ fun LiveGlanceRoot(container: AppContainer = LiveGlanceApp.container(LocalContex
                 val installedModels by aiVm.installedModels.collectAsStateWithLifecycle()
                 val downloadState by aiVm.downloadState.collectAsStateWithLifecycle()
                 val engineStatus by aiVm.engineStatus.collectAsStateWithLifecycle()
+                val ruleCacheEnabled by aiVm.ruleCacheEnabled.collectAsStateWithLifecycle()
+                val learnedRulesSummary by aiVm.learnedRulesSummary.collectAsStateWithLifecycle()
+                val rulesVm: LearnedRulesViewModel = viewModel(factory = vmFactory)
                 val modelFilePicker = rememberLauncherForActivityResult(
                     ActivityResultContracts.OpenDocument()
                 ) { uri -> uri?.let(aiVm::importModel) }
@@ -440,7 +445,11 @@ fun LiveGlanceRoot(container: AppContainer = LiveGlanceApp.container(LocalContex
                     onWarmUp = aiVm::warmUp,
                     onUnload = aiVm::unload,
                     onOpenSandbox = { navController.navigate(GlanceRoute.TestParser) },
-                    onBack = { navController.safePopBackStack() }
+                    onBack = { navController.safePopBackStack() },
+                    ruleCacheEnabled = ruleCacheEnabled,
+                    ruleCacheSummary = learnedRulesSummary,
+                    onToggleRuleCache = rulesVm::setRuleCacheEnabled,
+                    onOpenLearnedRules = { navController.navigate(GlanceRoute.LearnedRules) }
                 )
             }
 
@@ -450,6 +459,7 @@ fun LiveGlanceRoot(container: AppContainer = LiveGlanceApp.container(LocalContex
                 val engineStatus by aiVm.engineStatus.collectAsStateWithLifecycle()
                 val testResult by aiVm.testResult.collectAsStateWithLifecycle()
                 val isTesting by aiVm.isTesting.collectAsStateWithLifecycle()
+                val ruleCacheEnabled by aiVm.ruleCacheEnabled.collectAsStateWithLifecycle()
                 TestParserScreen(
                     activeLlmModelName = activeModelName,
                     llmEngineStatus = engineStatus,
@@ -458,6 +468,22 @@ fun LiveGlanceRoot(container: AppContainer = LiveGlanceApp.container(LocalContex
                     onRunLlmTest = aiVm::runTestClassification,
                     onOpenLocalAiModel = { navController.navigate(GlanceRoute.LocalAiModel) },
                     onSendTest = vm::sendTestLiveUpdate,
+                    onBack = { navController.safePopBackStack() },
+                    ruleCacheEnabled = ruleCacheEnabled
+                )
+            }
+
+            composable<GlanceRoute.LearnedRules> {
+                val rulesVm: LearnedRulesViewModel = viewModel(factory = vmFactory)
+                val rules by rulesVm.rules.collectAsStateWithLifecycle()
+                val ruleCacheEnabled by rulesVm.ruleCacheEnabled.collectAsStateWithLifecycle()
+                LearnedRulesScreen(
+                    rules = rules,
+                    ruleCacheEnabled = ruleCacheEnabled,
+                    onToggleRuleCache = rulesVm::setRuleCacheEnabled,
+                    onToggleRule = rulesVm::setRuleEnabled,
+                    onDeleteRule = rulesVm::deleteRule,
+                    onClearAll = rulesVm::clearAllRules,
                     onBack = { navController.safePopBackStack() }
                 )
             }

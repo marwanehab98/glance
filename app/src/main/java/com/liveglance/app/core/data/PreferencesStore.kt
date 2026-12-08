@@ -58,7 +58,8 @@ data class AppSettings(
     val lastLat: Double? = null,
     val lastLon: Double? = null,
     val selectedLlmModelId: String = "",
-    val llmBackendPreference: String = "AUTO"
+    val llmBackendPreference: String = "AUTO",
+    val llmRuleCacheEnabled: Boolean = true
 ) {
     fun isEnabled(module: FeatureModule): Boolean = module in enabledModules
     fun shouldDismissOriginal(module: FeatureModule): Boolean = module in dismissOriginalModules
@@ -102,6 +103,7 @@ class PreferencesStore(
         val LAST_LON = doublePreferencesKey("last_lon")
         val SELECTED_LLM_MODEL_ID = stringPreferencesKey("selected_llm_model_id")
         val LLM_BACKEND_PREF = stringPreferencesKey("llm_backend_pref")
+        val LLM_RULE_CACHE_ENABLED = booleanPreferencesKey("llm_rule_cache_enabled")
     }
 
     private val safeMainFlow: Flow<Preferences> = dataStore.data.catch { err ->
@@ -201,7 +203,8 @@ class PreferencesStore(
             lastLat = local[Keys.LAST_LAT] ?: prefs[Keys.LAST_LAT],
             lastLon = local[Keys.LAST_LON] ?: prefs[Keys.LAST_LON],
             selectedLlmModelId = prefs[Keys.SELECTED_LLM_MODEL_ID] ?: "",
-            llmBackendPreference = prefs[Keys.LLM_BACKEND_PREF] ?: "AUTO"
+            llmBackendPreference = prefs[Keys.LLM_BACKEND_PREF] ?: "AUTO",
+            llmRuleCacheEnabled = prefs[Keys.LLM_RULE_CACHE_ENABLED] ?: true
         )
     }
 
@@ -276,5 +279,9 @@ class PreferencesStore(
 
     suspend fun setLlmBackendPreference(backend: String) {
         editAndCache { it[Keys.LLM_BACKEND_PREF] = backend.uppercase(Locale.ROOT) }
+    }
+
+    suspend fun setLlmRuleCacheEnabled(enabled: Boolean) {
+        editAndCache { it[Keys.LLM_RULE_CACHE_ENABLED] = enabled }
     }
 }
