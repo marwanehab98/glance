@@ -166,7 +166,8 @@ object NotificationRuleTemplate {
     private val ARABIC_MARKS = Regex("""[ً-ٰٟـ]""")
     private val HORIZONTAL_SPACE = Regex("""\h+""")
     private val LINE_BREAKS = Regex(""" ?\n[\s]*""")
-    private val PLACEHOLDER = Regex("""\{([^{}]{0,40})}""")
+    // The closing brace must stay escaped: Android's ICU regex engine rejects a bare '}' (desktop JVM accepts it)
+    private val PLACEHOLDER = Regex("""\{([^{}]{0,40})\}""")
     private val WHITESPACE = Regex("""\s+""")
     private val ALIAS_SEPARATORS = Regex("""[\s-]+""")
 
